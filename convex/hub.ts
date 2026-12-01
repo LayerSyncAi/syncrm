@@ -17,10 +17,13 @@ import {
   requirePlatformAdmin,
 } from "./helpers";
 import { recordAudit } from "./logs";
+import { assertSeats } from "./userGroups";
+import { normaliseSeatLimits, seatLimitsValidator } from "./lib/moduleSeats";
 import {
   ESTATE_ROLE_LABELS,
   HubFigure,
   ModuleKey,
+  effectiveEstateRoles,
   estateRoleValidator,
   landingHref,
   moduleKeyValidator,
@@ -52,12 +55,12 @@ export const getContext = query({
       myModules: userModules(viewer, org),
       // HB-51: the page this user opens on after signing in.
       landingHref: landingHref(viewer, org),
-      estateRoles: me.estateRoles ?? [],
+      estateRoles: effectiveEstateRoles(me),
       isAdmin: viewer.role === "admin",
       // SyncNotify sits in the Hub: directors and client-facing roles.
       canNotify:
         viewer.role === "admin" ||
-        (me.estateRoles ?? []).some((r) => r === "accounts" || r === "marketing" || r === "sales_manager" || r === "property_manager"),
+        effectiveEstateRoles(me).some((r) => r === "accounts" || r === "marketing" || r === "sales_manager" || r === "property_manager"),
     };
   },
 });
@@ -123,6 +126,40 @@ export const setOrgModules = mutation({
 });
 
 /**
+ * LayerSync sets how many people may open each module (seats). A module with
+ * no number has no limit. Lowering a limit never takes anyone off a module;
+ * it only stops the agency adding more people until they are under it.
+ */
+export const setOrgSeatLimits = mutation({
+  args: { orgId: v.id("organizations"), seatLimits: seatLimitsValidator },
+  handler: async (ctx, args) => {
+    const me = await requirePlatformAdmin(ctx);
+    const org = await ctx.db.get(args.orgId);
+    if (!org) throw new ConvexError("Organisation not found");
+    const before = org.seatLimits ?? {};
+    const after = normaliseSeatLimits(args.seatLimits);
+    await ctx.db.patch(org._id, { seatLimits: after, updatedAt: Date.now() });
+    const describe = (l: typeof after) =>
+      Object.entries(l)
+        .map(([k, n]) => `${k} ${n}`)
+        .join(", ") || "no limits";
+    await recordAudit(ctx, {
+      actorUserId: me._id,
+      actorLabel: me.email ?? "LayerSync",
+      action: "org.seat_limits_change",
+      category: "system",
+      description: `Seat limits changed by ${me.email ?? "LayerSync"}: ${describe(before)} → ${describe(after)}`,
+      targetType: "organization",
+      targetId: org._id,
+      targetLabel: org.name,
+      metadata: { from: before, to: after },
+      orgId: org._id,
+    });
+    return after;
+  },
+});
+
+/**
  * CLI equivalent, for deployments without a platform admin yet:
  *   npx convex run hub:setOrgModulesCli '{"slug":"acme","modules":["crm","stay","worth","media"]}'
  */
@@ -151,6 +188,15 @@ export const adminSetEstateRoles = mutation({
     if (!target || target.orgId !== admin.orgId) throw new ConvexError("User not found");
     const roles = [...new Set(args.roles)];
     const before = target.estateRoles ?? [];
+    // Job roles still decide modules for people not yet in a group.
+    const org = await ctx.db.get(admin.orgId);
+    if (org) {
+      const everyone = await ctx.db
+        .query("users")
+        .withIndex("by_org", (q) => q.eq("orgId", admin.orgId))
+        .collect();
+      assertSeats(org, everyone, everyone.map((u) => (u._id === target._id ? { ...u, estateRoles: roles } : u)));
+    }
     await ctx.db.patch(target._id, { estateRoles: roles, updatedAt: Date.now() });
     const label = (rs: readonly (keyof typeof ESTATE_ROLE_LABELS)[]) =>
       rs.map((r) => ESTATE_ROLE_LABELS[r]).join(", ") || "none";

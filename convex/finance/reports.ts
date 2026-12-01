@@ -9,7 +9,7 @@ import { ConvexError, v } from "convex/values";
 import { query, QueryCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
 import { getCurrentUserOptional, getEffectiveOrgId } from "../helpers";
-import { HubFigure, userCanUseModule } from "../lib/modules";
+import { HubFigure, hasEstateRole, userCanUseModule } from "../lib/modules";
 import { ageBucket, addDays, daysBetween, formatTotals, isValidDate, outstanding, periodRange } from "../stay/ledger";
 import { METHOD_LABELS } from "../stay/validators";
 import {
@@ -147,7 +147,7 @@ export const hubSummary = query({
     const org = await ctx.db.get(orgId);
     const viewer = me.orgId ? me : { ...me, role: "admin" as const };
     if (!org || !userCanUseModule(viewer, org, "finance")) return null;
-    if (viewer.role !== "admin" && !(viewer.estateRoles ?? []).includes("accounts")) return null;
+    if (viewer.role !== "admin" && !hasEstateRole(viewer, "accounts")) return null;
     const today = await todayForOrg(ctx, orgId);
     const { from } = periodRange(today.slice(0, 7));
     const accounts = await listAccounts(ctx, orgId);

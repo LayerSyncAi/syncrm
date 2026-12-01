@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Lock } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
+import { EmptyModules } from "./empty-modules";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { MODULES, MODULE_ORDER, UPCOMING_MODULES, type ModuleKey } from "@/config/modules";
@@ -11,8 +12,9 @@ import type { HubFigure } from "../../../convex/lib/modules";
 /**
  * The Hub's product launcher. Modules the user can open are cards with their
  * headline figures inside (two on a phone, up to four on a wider screen), so
- * the Hub shows each figure once. Modules the agency doesn't have, or the
- * user's role can't open, sit in a quiet row underneath.
+ * the Hub shows each figure once. People only see the modules they can open;
+ * admins also see the agency's switched-off modules, which they can turn on.
+ * Someone with no modules yet is told so plainly.
  */
 export function ModuleCards({
   myModules,
@@ -26,7 +28,10 @@ export function ModuleCards({
   figures?: Partial<Record<ModuleKey, HubFigure[] | null | undefined>>;
 }) {
   const open = MODULE_ORDER.filter((k) => myModules.includes(k));
-  const closed = MODULE_ORDER.filter((k) => !myModules.includes(k));
+  // Only admins see modules they cannot open, and only the switched-off ones.
+  const closed = isAdmin ? MODULE_ORDER.filter((k) => !myModules.includes(k) && !enabledModules.includes(k)) : [];
+
+  if (open.length === 0) return <EmptyModules />;
 
   return (
     <div className="space-y-4">
@@ -82,25 +87,17 @@ export function ModuleCards({
           {closed.map((key) => {
             const def = MODULES[key];
             const Icon = def.icon;
-            const switchedOn = enabledModules.includes(key);
-            const row = (
-              <div key={key} className="flex items-center gap-3 rounded-[16px] border border-dashed border-border-strong px-4 py-3 text-text-muted">
-                <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-text">{def.name}</p>
-                  <p className="truncate text-xs">
-                    {switchedOn ? "Your role can't open this. Ask your admin." : isAdmin ? "Switch this on in Agency settings" : "Ask your admin to switch this on"}
-                  </p>
-                </div>
-                {switchedOn ? <Lock className="h-4 w-4 shrink-0" aria-hidden="true" /> : <Badge variant="neutral">Switched off</Badge>}
-              </div>
-            );
-            return isAdmin && !switchedOn ? (
+            return (
               <Link key={key} href="/app/settings">
-                {row}
+                <div className="flex items-center gap-3 rounded-[16px] border border-dashed border-border-strong px-4 py-3 text-text-muted">
+                  <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-text">{def.name}</p>
+                    <p className="truncate text-xs">Switch this on in Agency settings</p>
+                  </div>
+                  <Badge variant="neutral">Switched off</Badge>
+                </div>
               </Link>
-            ) : (
-              row
             );
           })}
           {UPCOMING_MODULES.map((m) => {

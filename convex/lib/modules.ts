@@ -96,9 +96,27 @@ const MODULE_ROLES: Record<ModuleKey, readonly EstateRole[] | "everyone"> = {
 };
 
 type OrgLike = { enabledModules?: readonly ModuleKey[] | null } | null | undefined;
-type UserLike = {
+
+/**
+ * Module access comes from one of two places:
+ *
+ * - Groups (moduleAccessMode "groups"): the user opens their group's modules
+ *   plus any extra modules given to them alone. `groupModules` and
+ *   `groupRoles` are copies of the group's settings, kept in step by
+ *   convex/userGroups.ts so these rules stay pure and synchronous.
+ * - Job roles (no moduleAccessMode): users set up before groups existed keep
+ *   exactly the access their roles gave them (MODULE_ROLES), until an admin
+ *   puts them in a group. Nobody loses access when groups go live.
+ *
+ * Admins open every module the agency has, either way.
+ */
+export type UserLike = {
   role: "admin" | "agent";
   estateRoles?: readonly EstateRole[] | null;
+  moduleAccessMode?: "groups" | null;
+  groupModules?: readonly ModuleKey[] | null;
+  groupRoles?: readonly EstateRole[] | null;
+  extraModules?: readonly ModuleKey[] | null;
 };
 
 export function orgModules(org: OrgLike): ModuleKey[] {
@@ -107,16 +125,47 @@ export function orgModules(org: OrgLike): ModuleKey[] {
   return MODULE_KEYS.filter((k) => list.includes(k));
 }
 
+/** The user's own job roles plus the ones their group gives them. */
+export function effectiveEstateRoles(user: UserLike): EstateRole[] {
+  const all = [...(user.estateRoles ?? []), ...(user.groupRoles ?? [])];
+  return ESTATE_ROLES.filter((r) => all.includes(r));
+}
+
 export function hasEstateRole(user: UserLike, role: EstateRole): boolean {
-  return !!user.estateRoles?.includes(role);
+  return effectiveEstateRoles(user).includes(role);
+}
+
+export function usesGroupAccess(user: UserLike): boolean {
+  return user.moduleAccessMode === "groups";
+}
+
+/** Modules a job-role (pre-groups) user could open, ignoring the agency's switches. */
+export function legacyRoleModules(user: UserLike): ModuleKey[] {
+  return MODULE_KEYS.filter((k) => {
+    const allowed = MODULE_ROLES[k];
+    return allowed === "everyone" || allowed.some((r) => hasEstateRole(user, r));
+  });
 }
 
 export function userCanUseModule(user: UserLike, org: OrgLike, key: ModuleKey): boolean {
   if (!orgModules(org).includes(key)) return false;
   if (user.role === "admin") return true;
+  if (usesGroupAccess(user)) {
+    return !!user.groupModules?.includes(key) || !!user.extraModules?.includes(key);
+  }
   const allowed = MODULE_ROLES[key];
   if (allowed === "everyone") return true;
   return allowed.some((r) => hasEstateRole(user, r));
+}
+
+/** Why a user can open a module, for the admin's Users screen. */
+export type ModuleAccessSource = "admin" | "group" | "extra" | "roles";
+
+export function moduleAccessSource(user: UserLike, org: OrgLike, key: ModuleKey): ModuleAccessSource | null {
+  if (!userCanUseModule(user, org, key)) return null;
+  if (user.role === "admin") return "admin";
+  if (!usesGroupAccess(user)) return "roles";
+  return user.groupModules?.includes(key) ? "group" : "extra";
 }
 
 export function userModules(user: UserLike, org: OrgLike): ModuleKey[] {
@@ -158,12 +207,17 @@ const ROLE_HOME_MODULE: Record<EstateRole, ModuleKey> = {
 export function landingHref(user: UserLike, org: OrgLike): string {
   if (user.role === "admin") return HUB_HREF;
   const homes = new Set<ModuleKey>();
-  for (const r of user.estateRoles ?? []) {
+  for (const r of effectiveEstateRoles(user)) {
     const key = ROLE_HOME_MODULE[r];
     if (userCanUseModule(user, org, key)) homes.add(key);
   }
   if (homes.size === 1) return MODULE_HOME_HREFS[[...homes][0]];
   if (homes.size > 1) return HUB_HREF;
+  if (usesGroupAccess(user)) {
+    // A group member who opens exactly one module goes straight to it.
+    const mine = userModules(user, org);
+    return mine.length === 1 ? MODULE_HOME_HREFS[mine[0]] : HUB_HREF;
+  }
   return userCanUseModule(user, org, "crm") ? MODULE_HOME_HREFS.crm : HUB_HREF;
 }
 
@@ -195,4 +249,26 @@ export type HubFigure = {
   hint?: string;
   tone?: "default" | "good" | "warning";
   href?: string;
+};
+
+/** What each job role does inside a module, for the admin's group and user screens. */
+export const ESTATE_ROLE_HINTS: Record<EstateRole, string> = {
+  sales_manager: "Prices, sells and takes payments on stands in SyncDev.",
+  property_manager: "Runs the SyncStay properties assigned to them and edits leases.",
+  accounts: "Sees every record in SyncFinance and SyncStay, and handles fees in SyncWorth.",
+  marketing: "Sends SyncNotify campaigns.",
+  valuer: "Inspects and values the SyncWorth jobs assigned to them.",
+  signing_valuer: "Reviews, approves and issues SyncWorth reports.",
+  valuations_admin: "Logs SyncWorth instructions, assigns jobs and sends reports.",
+};
+
+/** The modules where each job role makes a difference. */
+export const ESTATE_ROLE_MODULES: Record<EstateRole, readonly ModuleKey[]> = {
+  sales_manager: ["crm", "dev"],
+  property_manager: ["stay", "finance"],
+  accounts: ["finance", "stay", "worth", "dev"],
+  marketing: ["media", "crm"],
+  valuer: ["worth"],
+  signing_valuer: ["worth"],
+  valuations_admin: ["worth"],
 };

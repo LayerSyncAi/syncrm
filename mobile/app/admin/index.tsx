@@ -4,7 +4,8 @@ import { ListItem, Screen } from "../../components/ui";
 import { AdminGuard } from "../../components/admin/AdminGuard";
 
 const ITEMS: Array<{ icon: React.ComponentProps<typeof ListItem>["icon"]; title: string; subtitle: string; href: string }> = [
-  { icon: "people-outline", title: "Users", subtitle: "Accounts, roles and access", href: "/admin/users" },
+  { icon: "people-outline", title: "Users", subtitle: "Accounts, groups and module access", href: "/admin/users" },
+  { icon: "apps-outline", title: "Modules & groups", subtitle: "Who opens each module, seats and groups", href: "/admin/access" },
   { icon: "shield-checkmark-outline", title: "Roles", subtitle: "Who is an admin", href: "/admin/roles" },
   { icon: "business-outline", title: "Agency settings", subtitle: "Details, modules and branches", href: "/admin/settings" },
   { icon: "document-text-outline", title: "Logs", subtitle: "Audit trail and email log", href: "/admin/logs" },

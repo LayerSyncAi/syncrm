@@ -1,49 +1,65 @@
-/** Users: list, invite, and edit role, SyncEstate roles, branch, timezone, status and password. */
+/** Users: list with each person's modules, invite with a group and extras, and edit. */
 import { useMemo, useState } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { useAction, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { ESTATE_ROLES, ESTATE_ROLE_LABELS, type EstateRole } from "../../../convex/lib/modules";
-import { Badge, Body, Button, CheckList, EmptyState, Fab, Field, List, ListItem, SearchBar, Select, Sheet, Toggle } from "../../components/ui";
+import { Badge, Body, Button, Card, Chips, EmptyState, Fab, Field, List, Notice, SearchBar, Select, Sheet, Toggle } from "../../components/ui";
 import { AdminGuard } from "../../components/admin/AdminGuard";
 import { UserEditSheet } from "../../components/admin/UserEditSheet";
+import { AccessBadges, AccessFields, accessArgs, accessSummary, emptyDraft, moduleName, type AccessDraft } from "../../components/admin/ModuleAccess";
+import type { ModuleKey } from "../../lib/modules";
 import { useSession } from "../../lib/session";
 import { useRun } from "../../lib/useRun";
 import { reportSignIn } from "../../lib/admin/signIn";
-import { space } from "../../lib/theme";
+import { colors, font, space } from "../../lib/theme";
 
 const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
 function Inner() {
   const { user: me } = useSession();
-  const users = useQuery(api.users.adminListUsers);
+  const overview = useQuery(api.userGroups.overview);
   const createUser = useAction(api.users.adminCreateUser);
   const branches = useQuery(api.hub.listBranches);
   const { busy, run } = useRun();
   const [search, setSearch] = useState("");
+  const [moduleFilter, setModuleFilter] = useState<ModuleKey | "all">("all");
   const [editId, setEditId] = useState<Id<"users"> | null>(null);
   const [creating, setCreating] = useState(false);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"admin" | "agent">("agent");
   const [isActive, setIsActive] = useState(true);
-  const [estateRoles, setEstateRoles] = useState<EstateRole[]>([]);
+  const [access, setAccess] = useState<AccessDraft>(emptyDraft);
   const [branchId, setBranchId] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  const people = overview?.people;
+  const readOnly = !!overview?.readOnly;
+
   const sorted = useMemo(() => {
-    if (!users) return undefined;
+    if (!people) return undefined;
     const q = search.trim().toLowerCase();
-    return [...users]
+    return [...people]
       .filter((u) => !q || `${u.fullName ?? ""} ${u.name ?? ""} ${u.email ?? ""}`.toLowerCase().includes(q))
+      .filter((u) => moduleFilter === "all" || u.access.some((a) => a.key === moduleFilter))
       .sort((a, b) => {
         if (a.role !== b.role) return a.role === "admin" ? -1 : 1;
         return (a.fullName || a.name || a.email || "").localeCompare(b.fullName || b.name || b.email || "");
       });
-  }, [users, search]);
+  }, [people, search, moduleFilter]);
 
-  const editing = users?.find((u) => u._id === editId) ?? null;
+  const editing = people?.find((u) => u._id === editId) ?? null;
+
+  const resetForm = () => {
+    setFullName("");
+    setEmail("");
+    setRole("agent");
+    setIsActive(true);
+    setAccess(emptyDraft());
+    setBranchId("");
+    setError(null);
+  };
 
   const create = async () => {
     if (!fullName.trim()) return setError("Full name is required");
@@ -58,52 +74,59 @@ function Inner() {
         email: address,
         role,
         isActive,
-        estateRoles: role === "agent" ? estateRoles : undefined,
+        estateRoles: role === "agent" ? access.estateRoles : undefined,
+        access: role === "agent" ? accessArgs(access) : undefined,
         branchId: branchId || undefined,
       })
     );
     if (result) {
       reportSignIn(result, { name, email: address }, `Invite emailed to ${name}.`);
       setCreating(false);
-      setFullName("");
-      setEmail("");
-      setRole("agent");
-      setIsActive(true);
-      setEstateRoles([]);
-      setBranchId("");
+      resetForm();
     }
   };
+
+  const filterOptions: Array<{ value: ModuleKey | "all"; label: string }> = [
+    { value: "all", label: "Everyone" },
+    ...(overview?.modules ?? []).map((m) => ({ value: m.key, label: moduleName(m.key) })),
+  ];
 
   return (
     <>
       <List
         data={sorted}
         keyExtractor={(u) => u._id}
-        header={<SearchBar value={search} onChangeText={setSearch} placeholder="Search users" />}
-        empty={<EmptyState icon="people-outline" title="No users found" />}
-        renderItem={({ item: u }) => {
-          const roles = (u.estateRoles ?? []) as EstateRole[];
-          return (
-            <ListItem
-              title={`${u.fullName || u.name || "Unknown"}${u._id === me?._id ? " (you)" : ""}`}
-              subtitle={`${u.role === "admin" ? "Admin" : "Agent"}${u.email ? ` · ${u.email}` : ""}${
-                u.role === "admin" ? " · All modules" : roles.length ? ` · ${roles.map((r) => ESTATE_ROLE_LABELS[r]).join(", ")}` : " · No roles"
-              }`}
-              right={
-                <View style={{ alignItems: "flex-end", gap: space.xs }}>
-                  <Badge label={u.isActive ? "Active" : "Inactive"} tone={u.isActive ? "success" : "neutral"} />
-                  {u.resetPasswordOnNextLogin ? <Badge label="Reset pending" tone="warning" /> : null}
-                </View>
-              }
-              onPress={() => setEditId(u._id)}
-            />
-          );
-        }}
+        header={
+          <View style={{ gap: space.sm }}>
+            {readOnly ? <Notice tone="warning">Platform view is read-only. You can see who opens what, but not change it.</Notice> : null}
+            <SearchBar value={search} onChangeText={setSearch} placeholder="Search users" />
+            <Chips options={filterOptions} value={moduleFilter} onChange={setModuleFilter} />
+          </View>
+        }
+        empty={<EmptyState icon="people-outline" title={moduleFilter === "all" ? "No users found" : `Nobody opens ${moduleName(moduleFilter)}`} />}
+        renderItem={({ item: u }) => (
+          <Card onPress={() => setEditId(u._id)} style={{ gap: space.xs, padding: space.md }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.sm }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ fontSize: font.md, fontWeight: "600", color: colors.text }} numberOfLines={1}>
+                  {`${u.fullName || u.name || "Unknown"}${u._id === me?._id ? " (you)" : ""}`}
+                </Text>
+                {u.email ? <Body small muted numberOfLines={1}>{u.email}</Body> : null}
+              </View>
+              <View style={{ alignItems: "flex-end", gap: space.xs }}>
+                <Badge label={u.isActive ? "Active" : "Inactive"} tone={u.isActive ? "success" : "neutral"} />
+                {u.resetPasswordOnNextLogin ? <Badge label="Reset pending" tone="warning" /> : null}
+              </View>
+            </View>
+            <Body small muted>{accessSummary(u)}</Body>
+            <AccessBadges person={u} />
+          </Card>
+        )}
       />
-      <Fab label="Invite user" icon="person-add" onPress={() => setCreating(true)} />
-      <UserEditSheet user={editing} meId={me?._id} onClose={() => setEditId(null)} />
+      {!readOnly && !creating && !editing ? <Fab label="Invite user" icon="person-add" onPress={() => setCreating(true)} /> : null}
+      {overview ? <UserEditSheet person={editing} overview={overview} meId={me?._id} onClose={() => setEditId(null)} /> : null}
       <Sheet open={creating} onClose={() => setCreating(false)} title="Invite user" footer={<Button title="Send invite" loading={busy} onPress={create} />}>
-        {error ? <Body style={{ color: "#dc2626" }}>{error}</Body> : null}
+        {error ? <Body style={{ color: colors.danger }}>{error}</Body> : null}
         <Field label="Full name" value={fullName} onChangeText={setFullName} placeholder="John Doe" />
         <Field
           label="Email"
@@ -125,13 +148,7 @@ function Inner() {
           onChange={setRole}
           hint="Admins can manage users, stages, and all settings"
         />
-        {role === "agent" ? (
-          <CheckList
-            options={ESTATE_ROLES.map((r) => ({ value: r, label: ESTATE_ROLE_LABELS[r] }))}
-            value={estateRoles}
-            onChange={setEstateRoles}
-          />
-        ) : null}
+        {overview ? <AccessFields draft={access} onChange={setAccess} overview={overview} isAdmin={role === "admin"} /> : null}
         {branches && branches.length > 0 ? (
           <Select
             label="Branch"

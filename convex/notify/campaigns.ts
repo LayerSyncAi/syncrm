@@ -9,7 +9,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
-import { userCanUseModule } from "../lib/modules";
+import { hasEstateRole, userCanUseModule } from "../lib/modules";
 import { dateLabel, formatAmount, outstanding } from "../stay/ledger";
 import { leaseLabels, nameMaps, todayForOrg, userLabel } from "../stay/shared";
 import { round2 } from "../finance/lib";
@@ -31,7 +31,7 @@ export const audiences = query({
   args: {},
   handler: async (ctx) => {
     const access = await requireNotify(ctx);
-    const finance = userCanUseModule(access.user, access.org, "finance") && (access.user.role === "admin" || !!access.user.estateRoles?.includes("accounts"));
+    const finance = userCanUseModule(access.user, access.org, "finance") && (access.user.role === "admin" || hasEstateRole(access.user, "accounts"));
     // Buyers on payment plans live in SyncDev and Finance alike.
     const instalments = finance || userCanUseModule(access.user, access.org, "dev");
     const stay = userCanUseModule(access.user, access.org, "stay");
@@ -58,7 +58,7 @@ export const recipients = query({
     const today = await todayForOrg(ctx, access.orgId);
     const agency = org.name;
     const out: Recipient[] = [];
-    const finance = userCanUseModule(access.user, org, "finance") && (access.user.role === "admin" || !!access.user.estateRoles?.includes("accounts"));
+    const finance = userCanUseModule(access.user, org, "finance") && (access.user.role === "admin" || hasEstateRole(access.user, "accounts"));
     const instalments = finance || userCanUseModule(access.user, org, "dev");
 
     if (args.audience === "contacts") {

@@ -75,7 +75,9 @@ export default function HubPage() {
   const opening = pipeline && pipeline !== "0"
     ? `${hub.orgName} has ${pipeline} deal${pipeline === "1" ? "" : "s"} in the pipeline`
     : `Here is ${hub.orgName} at a glance`;
-  const summary = attention.length
+  const summary = mine.length === 0
+    ? `Welcome to ${hub.orgName}.`
+    : attention.length
     ? `${opening}, and ${attention.length} thing${attention.length === 1 ? " needs" : "s need"} your attention.`
     : `${opening}. Nothing needs your attention right now.`;
 

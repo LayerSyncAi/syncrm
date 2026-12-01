@@ -10,7 +10,7 @@ import { useSignOut } from "../lib/useSignOut";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { Badge, Body, Button, Card, EmptyState, Field, Loading, Notice, Screen, SearchBar, Section } from "../components/ui";
-import { ModulesSheet, PurgeSheet, formatCount, type OrgRow } from "../components/admin/PlatformSheets";
+import { ModulesSheet, PurgeSheet, SeatsSheet, formatCount, type OrgRow } from "../components/admin/PlatformSheets";
 import { MODULES } from "../lib/modules";
 import { useSession } from "../lib/session";
 import { confirm, useRun } from "../lib/useRun";
@@ -33,6 +33,7 @@ export default function Platform() {
   const [search, setSearch] = useState("");
   const [modulesFor, setModulesFor] = useState<OrgRow | null>(null);
   const [purgeFor, setPurgeFor] = useState<OrgRow | null>(null);
+  const [seatsFor, setSeatsFor] = useState<OrgRow | null>(null);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [grantResult, setGrantResult] = useState<string | null>(null);
@@ -119,6 +120,7 @@ export default function Platform() {
                 <View style={{ flexDirection: "row", gap: space.sm, flexWrap: "wrap" }}>
                   <Button title="Open" icon="eye-outline" small variant="secondary" disabled={!!org.deletingAt || busy} onPress={() => open(org)} />
                   <Button title="Modules" icon="apps-outline" small variant="secondary" disabled={!!org.deletingAt} onPress={() => setModulesFor(org)} />
+                  <Button title="Seats" icon="people-outline" small variant="secondary" disabled={!!org.deletingAt} onPress={() => setSeatsFor(org)} />
                   <Button title="Delete" icon="trash-outline" small variant="danger" disabled={!!org.deletingAt || org.isViewing} onPress={() => setPurgeFor(org)} />
                 </View>
                 {org.isViewing && <Body small muted>Exit the organisation view before deleting it.</Body>}
@@ -155,6 +157,7 @@ export default function Platform() {
         <Button title="Sign out" icon="log-out-outline" variant="ghost" onPress={async () => { await signOut(); router.replace("/sign-in"); }} />
       </Screen>
       <ModulesSheet org={modulesFor} onClose={() => setModulesFor(null)} />
+      <SeatsSheet org={seatsFor} onClose={() => setSeatsFor(null)} />
       <PurgeSheet org={purgeFor} onClose={() => setPurgeFor(null)} />
     </>
   );

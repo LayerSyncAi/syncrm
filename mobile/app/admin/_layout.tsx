@@ -30,6 +30,7 @@ export default function Layout() {
         }}
       />
       <Stack.Screen name="users" options={{ title: "Users" }} />
+      <Stack.Screen name="access" options={{ title: "Modules & groups" }} />
       <Stack.Screen name="roles" options={{ title: "Roles" }} />
       <Stack.Screen name="settings" options={{ title: "Agency settings" }} />
       <Stack.Screen name="logs" options={{ title: "Logs" }} />
