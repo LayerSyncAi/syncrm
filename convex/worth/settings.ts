@@ -2,6 +2,7 @@
  * SyncWorth agency settings (standard report wording, hold-until-paid) and
  * valuer profiles (registration number, qualifications, scanned signature).
  */
+import { hasEstateRole } from "../lib/modules";
 import { ConvexError, v } from "convex/values";
 import { mutation, query, MutationCtx, QueryCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
@@ -136,7 +137,7 @@ export async function listValuerUsers(ctx: QueryCtx, orgId: Id<"organizations">)
   return users.filter(
     (u) =>
       u.isActive &&
-      (u.estateRoles?.includes("valuer") || u.estateRoles?.includes("signing_valuer"))
+      (hasEstateRole(u, "valuer") || hasEstateRole(u, "signing_valuer"))
   );
 }
 
@@ -163,7 +164,7 @@ export const listProfiles = query({
           userId: u._id,
           name: displayName(u),
           email: u.email ?? "",
-          isSigning: !!u.estateRoles?.includes("signing_valuer"),
+          isSigning: hasEstateRole(u, "signing_valuer"),
           registrationNumber: p?.registrationNumber ?? "",
           qualifications: p?.qualifications ?? "",
           signatureUrl: p?.signatureStorageId ? await ctx.storage.getUrl(p.signatureStorageId) : null,

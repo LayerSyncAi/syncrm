@@ -4,6 +4,7 @@ import { authTables } from "@convex-dev/auth/server";
 import { leadSourceValidator } from "./lib/leadSources";
 import { activityTypeValidator } from "./lib/activityTypes";
 import { estateRoleValidator, moduleKeyValidator, notificationModuleValidator } from "./lib/modules";
+import { seatLimitsValidator } from "./lib/moduleSeats";
 import { stayTables } from "./schemas/stay";
 import { worthTables } from "./schemas/worth";
 import { financeTables } from "./schemas/finance";
@@ -23,6 +24,9 @@ export default defineSchema({
     // Absent on orgs that predate the Hub, which read as CRM + SyncMedia
     // (see convex/lib/modules.ts).
     enabledModules: v.optional(v.array(moduleKeyValidator)),
+    // Seats per module, set by LayerSync (convex/lib/moduleSeats.ts). A
+    // module with no number has no limit.
+    seatLimits: v.optional(seatLimitsValidator),
     // Agency settings shared by every module (receipts, reports, invoices).
     defaultCurrency: v.optional(v.union(v.literal("USD"), v.literal("ZiG"))),
     address: v.optional(v.string()),
@@ -78,6 +82,17 @@ export default defineSchema({
     // SyncEstate roles held on top of admin/agent (convex/lib/modules.ts).
     // They decide which modules an agent can open; admins need none.
     estateRoles: v.optional(v.array(estateRoleValidator)),
+    // Module access by group (convex/userGroups.ts, lib/modules.ts). Set to
+    // "groups" once an admin manages this person through groups; absent means
+    // their job roles still decide their modules, as before groups existed.
+    moduleAccessMode: v.optional(v.literal("groups")),
+    groupId: v.optional(v.id("userGroups")),
+    // Copies of the group's modules and job roles, kept in step whenever the
+    // group or the person's group changes, so access checks need no lookup.
+    groupModules: v.optional(v.array(moduleKeyValidator)),
+    groupRoles: v.optional(v.array(estateRoleValidator)),
+    // Modules given to this person on top of their group's.
+    extraModules: v.optional(v.array(moduleKeyValidator)),
     // The agency branch this staff member works from (organizations.branches).
     branchId: v.optional(v.string()),
     // Modules whose notification-centre alerts also arrive by email (HB-61).
@@ -97,6 +112,18 @@ export default defineSchema({
     .index("by_platform_admin", ["isPlatformAdmin"])
     .index("by_portal_org", ["portalOrgId"])
     .index("by_portal_contact", ["portalContactId"]),
+  // Groups of staff (a department such as Sales or Finance). Everyone in a
+  // group opens the group's modules; see convex/userGroups.ts.
+  userGroups: defineTable({
+    orgId: v.id("organizations"),
+    name: v.string(),
+    modules: v.array(moduleKeyValidator),
+    // Job roles everyone in the group holds (what they may do inside a module).
+    estateRoles: v.optional(v.array(estateRoleValidator)),
+    createdBy: v.optional(v.id("users")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_org", ["orgId"]),
   // Auditable record of a user accepting a versioned legal document at sign-up.
   legalAcceptances: defineTable({
     userId: v.id("users"),

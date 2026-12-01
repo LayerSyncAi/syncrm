@@ -29,7 +29,7 @@ function Inner() {
           </Body>
           <Card style={{ gap: space.xs }}>
             <Body><Body style={{ fontWeight: "700" }}>Admin: </Body>Every module the agency has switched on, can manage users, roles and modules</Body>
-            <Body><Body style={{ fontWeight: "700" }}>Agent: </Body>SynCRM, SyncDev and SyncMedia, plus the modules their roles open</Body>
+            <Body><Body style={{ fontWeight: "700" }}>Agent: </Body>Their group's modules, plus any extra modules switched on for them in Users</Body>
           </Card>
         </View>
       }

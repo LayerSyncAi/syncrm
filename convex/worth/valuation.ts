@@ -6,6 +6,7 @@
  * snapshot of the signed values in `worthReports`; a correction reopens the
  * job as the next numbered version and the old version stays on record.
  */
+import { hasEstateRole } from "../lib/modules";
 import { ConvexError, v } from "convex/values";
 import { mutation, query, MutationCtx, QueryCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
@@ -95,7 +96,7 @@ async function signingValuerIds(ctx: QueryCtx, orgId: Id<"organizations">) {
     .query("users")
     .withIndex("by_org", (q) => q.eq("orgId", orgId))
     .take(500);
-  return users.filter((u) => u.isActive && u.estateRoles?.includes("signing_valuer")).map((u) => u._id);
+  return users.filter((u) => u.isActive && hasEstateRole(u, "signing_valuer")).map((u) => u._id);
 }
 
 /** VW-60: the valuer submits the draft for review. */

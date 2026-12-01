@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import { animatedToast } from "@/components/ui/animated-toaster";
 import { ModuleChecklist } from "@/components/hub/module-checklist";
+import { SeatLimitsCard } from "@/components/platform/seat-limits-card";
 import { ColorField } from "@/components/branding/color-field";
 import { LogoSlot } from "@/components/branding/logo-slot";
 import { BrandPreview } from "@/components/platform/onboarding/brand-preview";
@@ -534,6 +535,15 @@ export default function EditOrganizationPage() {
           {modules.length === 0 && <p className="text-xs text-danger">Pick at least one module</p>}
         </CardContent>
       </Card>
+
+      {/* Seats per module */}
+      <SeatLimitsCard
+        key={JSON.stringify(org.seatLimits)}
+        orgId={orgId}
+        enabledModules={org.enabledModules}
+        seatLimits={org.seatLimits}
+        seatUsage={org.seatUsage}
+      />
 
       {/* Admin logins */}
       <Card>

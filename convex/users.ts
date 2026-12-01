@@ -8,7 +8,8 @@ import { recordAudit } from "./logs";
 import { rebuildPasswordAccount, randomPassword } from "./lib/authReconcile";
 import { assertEmailAvailable } from "./lib/accountChecks";
 import { sendStaffSignInEmail } from "./email";
-import { ESTATE_ROLE_LABELS, estateRoleValidator } from "./lib/modules";
+import { ESTATE_ROLE_LABELS, estateRoleValidator, moduleKeyValidator } from "./lib/modules";
+import { assertSeats, buildAccessPatch } from "./userGroups";
 import { Doc, Id } from "./_generated/dataModel";
 
 /**
@@ -17,6 +18,16 @@ import { Doc, Id } from "./_generated/dataModel";
  * admin sees it only when the email could not be sent.
  */
 type SignInIssued = { userId: Id<"users">; emailed: boolean; tempPassword: string | null };
+
+/**
+ * Group-based access chosen on the Users screen: the person's group (or none)
+ * and the modules given to them alone. Without it (the phone app), job roles
+ * decide their modules as before.
+ */
+const accessValidator = v.object({
+  groupId: v.optional(v.id("userGroups")),
+  extraModules: v.array(moduleKeyValidator),
+});
 
 function branchExists(org: Doc<"organizations"> | null, branchId: string): boolean {
   return !!org?.branches?.some((b) => b.id === branchId);
@@ -97,6 +108,7 @@ export const adminCreateUserInternal = internalMutation({
     role: v.union(v.literal("admin"), v.literal("agent")),
     isActive: v.boolean(),
     estateRoles: v.optional(v.array(estateRoleValidator)),
+    access: v.optional(accessValidator),
     branchId: v.optional(v.string()),
     adminId: v.id("users"),
     orgId: v.id("organizations"),
@@ -109,8 +121,31 @@ export const adminCreateUserInternal = internalMutation({
     if (args.branchId && !branchExists(org, args.branchId)) {
       throw new ConvexError("That branch no longer exists");
     }
+    if (!org) throw new ConvexError("Organisation not found");
     // Admins open every module and need no SyncEstate roles.
     const estateRoles = args.role === "admin" ? [] : [...new Set(args.estateRoles ?? [])];
+    const access = args.access
+      ? await buildAccessPatch(ctx, org, { ...args.access, estateRoles })
+      : null;
+    const accessFields = access
+      ? {
+          moduleAccessMode: access.moduleAccessMode,
+          groupId: access.groupId,
+          groupModules: access.groupModules,
+          groupRoles: access.groupRoles,
+          extraModules: access.extraModules,
+        }
+      : {};
+
+    // A new person takes a seat on every module they can open.
+    const existing = await ctx.db
+      .query("users")
+      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
+      .collect();
+    assertSeats(org, existing, [
+      ...existing,
+      { role: args.role, isActive: args.isActive, estateRoles, ...accessFields },
+    ]);
 
     const timestamp = Date.now();
     const userId = await ctx.db.insert("users", {
@@ -121,6 +156,7 @@ export const adminCreateUserInternal = internalMutation({
       isActive: args.isActive,
       orgId: args.orgId,
       estateRoles: estateRoles.length > 0 ? estateRoles : undefined,
+      ...accessFields,
       branchId: args.branchId || undefined,
       resetPasswordOnNextLogin: true,
       showOnboardingInterface: true,
@@ -145,17 +181,25 @@ export const adminCreateUserInternal = internalMutation({
     const admin = await ctx.db.get(args.adminId);
     const branchName = org?.branches?.find((b) => b.id === args.branchId)?.name;
     const roleNote = estateRoles.length > 0 ? `; roles: ${estateRoles.map((r) => ESTATE_ROLE_LABELS[r]).join(", ")}` : "";
+    const groupNote = access ? `; group: ${access.group?.name ?? "none"}` : "";
     const branchNote = branchName ? `; branch: ${branchName}` : "";
     await recordAudit(ctx, {
       actorUserId: args.adminId,
       actorLabel: admin?.fullName || admin?.name || admin?.email,
       action: "user.create",
       category: "user",
-      description: `Invited ${args.fullName} (${args.email}) as ${args.role}${roleNote}${branchNote}`,
+      description: `Invited ${args.fullName} (${args.email}) as ${args.role}${groupNote}${roleNote}${branchNote}`,
       targetType: "user",
       targetId: userId,
       targetLabel: args.email,
-      metadata: { role: args.role, isActive: args.isActive, estateRoles, branchId: args.branchId },
+      metadata: {
+        role: args.role,
+        isActive: args.isActive,
+        estateRoles,
+        branchId: args.branchId,
+        groupId: access?.groupId,
+        extraModules: access?.extraModules,
+      },
       orgId: args.orgId,
     });
 
@@ -172,6 +216,7 @@ export const adminCreateUser = action({
     role: v.union(v.literal("admin"), v.literal("agent")),
     isActive: v.boolean(),
     estateRoles: v.optional(v.array(estateRoleValidator)),
+    access: v.optional(accessValidator),
     branchId: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<SignInIssued> => {
@@ -193,6 +238,7 @@ export const adminCreateUser = action({
       role: args.role,
       isActive: args.isActive,
       estateRoles: args.estateRoles,
+      access: args.access,
       branchId: args.branchId,
       adminId: admin._id,
       orgId: admin.orgId,
@@ -248,6 +294,17 @@ export const adminSetUserActive = mutation({
     if (!targetUser || targetUser.orgId !== admin.orgId) {
       throw new Error("User not found");
     }
+    // Switching someone back on takes their seats again.
+    if (args.isActive && !targetUser.isActive) {
+      const org = await ctx.db.get(admin.orgId);
+      if (org) {
+        const everyone = await ctx.db
+          .query("users")
+          .withIndex("by_org", (q) => q.eq("orgId", admin.orgId))
+          .collect();
+        assertSeats(org, everyone, everyone.map((u) => (u._id === targetUser._id ? { ...u, isActive: true } : u)));
+      }
+    }
     await ctx.db.patch(args.userId, {
       isActive: args.isActive,
       updatedAt: Date.now(),
@@ -298,6 +355,16 @@ export const adminSetUserRole = mutation({
           "Cannot remove admin role. You are the last admin. Promote another user first."
         );
       }
+    }
+
+    // An admin opens every module, so promoting someone can fill a module's seats.
+    const org = await ctx.db.get(currentAdmin.orgId);
+    if (org) {
+      const everyone = await ctx.db
+        .query("users")
+        .withIndex("by_org", (q) => q.eq("orgId", currentAdmin.orgId))
+        .collect();
+      assertSeats(org, everyone, everyone.map((u) => (u._id === targetUser._id ? { ...u, role: args.role } : u)));
     }
 
     const oldRole = targetUser.role;

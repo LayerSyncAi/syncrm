@@ -62,13 +62,16 @@ export default function Hub() {
     mine.includes(k) ? (figures[k] ?? []).filter((f) => f.tone === "warning").map((f) => ({ ...f, module: k })) : []
   );
   const orgName = hub?.orgName ?? "your agency";
-  const summary = attention.length
+  const summary = mine.length === 0
+    ? `Welcome to ${orgName}.`
+    : attention.length
     ? `Here is ${orgName} at a glance, and ${attention.length} thing${attention.length === 1 ? " needs" : "s need"} your attention.`
     : `Here is ${orgName} at a glance. Nothing needs your attention right now.`;
   const today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
 
   const open = MODULE_ORDER.filter((k) => mine.includes(k));
-  const closed = MODULE_ORDER.filter((k) => !mine.includes(k));
+  // People only see the modules they can open; admins also see switched-off ones they can turn on.
+  const closed = hub?.isAdmin ? MODULE_ORDER.filter((k) => !mine.includes(k) && !hub.enabledModules.includes(k)) : [];
 
   return (
     <>
@@ -90,6 +93,14 @@ export default function Hub() {
           <Title>{firstName ? `${greeting()}, ${firstName}` : greeting()}</Title>
           <Body muted>{summary}</Body>
         </View>
+
+        {open.length === 0 && (
+          <Card style={{ alignItems: "center", gap: space.sm, paddingVertical: space.xxl }}>
+            <Ionicons name="lock-closed-outline" size={36} color={colors.faint} />
+            <Text style={{ fontSize: font.lg, fontWeight: "600", color: colors.text, textAlign: "center" }}>You have no access to any module yet</Text>
+            <Body muted style={{ textAlign: "center" }}>Ask your administrator to add you to a group or give you a module. Once they do, it appears here straight away.</Body>
+          </Card>
+        )}
 
         {/* Launcher: two columns, each card with up to two headline figures. */}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
@@ -145,18 +156,17 @@ export default function Hub() {
           </Section>
         )}
 
-        {(closed.length > 0 || UPCOMING.length > 0) && (
+        {open.length > 0 && (closed.length > 0 || UPCOMING.length > 0) && (
           <View style={{ gap: space.sm }}>
             {closed.map((k) => {
               const m = MODULES[k];
-              const switchedOn = hub?.enabledModules.includes(k);
               return (
-                <Pressable key={k} disabled={switchedOn || !hub?.isAdmin} onPress={() => router.push("/admin/settings")} style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, borderRadius: radius.lg, borderWidth: 1, borderStyle: "dashed", borderColor: colors.borderStrong }}>
+                <Pressable key={k} onPress={() => router.push("/admin/settings")} style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, borderRadius: radius.lg, borderWidth: 1, borderStyle: "dashed", borderColor: colors.borderStrong }}>
                   <ProductIcon name={m.product} size={20} color={colors.faint} />
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: font.sm, fontWeight: "600", color: colors.text }}>{m.name}</Text>
                     <Text style={{ fontSize: font.xs, color: colors.muted }}>
-                      {switchedOn ? "Your role cannot open this" : hub?.isAdmin ? "Switch this on in Agency settings" : "Ask your admin to switch this on"}
+                      Switched off. Turn it on in Agency settings
                     </Text>
                   </View>
                 </Pressable>

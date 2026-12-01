@@ -1,5 +1,5 @@
 /**
- * Wraps a module's screens: when the person's role does not include the module
+ * Wraps a module's screens: when the person's group and extra modules do not include the module
  * or the agency has it switched off, they see why straight away instead of a
  * screen that fails to load. The server enforces the same rule on every request.
  */
@@ -26,7 +26,7 @@ export function ModuleGate({ module, children }: { module: ModuleKey; children: 
       <Ionicons name="lock-closed-outline" size={44} color={colors.faint} />
       <Title style={{ textAlign: "center" }}>{name} is not open to you</Title>
       <Body muted style={{ textAlign: "center" }}>
-        {!switchedOn ? moduleOffMessage(name, hub.isAdmin) : "Your role does not include it. Ask your administrator to add the right role in Hub admin."}
+        {!switchedOn ? moduleOffMessage(name, hub.isAdmin) : "Your group does not include it. Ask your administrator to add it in Hub admin → Users."}
       </Body>
       <Button title="Back to the Hub" variant="secondary" onPress={() => router.replace("/hub")} style={{ alignSelf: "stretch", marginTop: space.md }} />
     </View>

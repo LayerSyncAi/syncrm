@@ -17,6 +17,7 @@ import { Doc, Id } from "./_generated/dataModel";
 import { requirePlatformAdmin } from "./helpers";
 import { recordAudit } from "./logs";
 import { moduleKeyValidator, orgModules } from "./lib/modules";
+import { seatUsage } from "./lib/moduleSeats";
 import { rebuildPasswordAccount, randomPassword } from "./lib/authReconcile";
 import { assertEmailAvailable, emailUnavailableReason } from "./lib/accountChecks";
 import { seedOrgDefaults } from "./lib/orgDefaults";
@@ -357,12 +358,11 @@ export const getOrganization = query({
       .query("orgBranding")
       .withIndex("by_org", (q) => q.eq("orgId", org._id))
       .unique();
-    const admins = (
-      await ctx.db
-        .query("users")
-        .withIndex("by_org", (q) => q.eq("orgId", org._id))
-        .collect()
-    )
+    const orgUsers = await ctx.db
+      .query("users")
+      .withIndex("by_org", (q) => q.eq("orgId", org._id))
+      .collect();
+    const admins = orgUsers
       .filter((u) => u.role === "admin")
       .map((u) => ({
         _id: u._id,
@@ -399,6 +399,9 @@ export const getOrganization = query({
       deletingAt: org.deletingAt,
       defaultCurrency: org.defaultCurrency,
       enabledModules: orgModules(org),
+      // Seats per module (lib/moduleSeats.ts) and how many are taken.
+      seatLimits: org.seatLimits ?? {},
+      seatUsage: seatUsage(orgUsers, org),
       whiteLabel: !!org.whiteLabel,
       isDemo: !!org.isDemo,
       plan: org.plan ?? null,

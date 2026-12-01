@@ -1,44 +1,83 @@
-/** Edit one user: role, SyncEstate roles, branch, timezone, active status and password reset. */
+/** Edit one user: role, module access (group, extras, job roles), branch, timezone, status and password reset. */
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
-import type { Doc } from "../../../convex/_generated/dataModel";
-import { ESTATE_ROLES, ESTATE_ROLE_LABELS, type EstateRole } from "../../../convex/lib/modules";
 import { TIMEZONES } from "@/lib/timezones";
-import { Badge, Body, Button, Card, CheckList, Row, Select, Sheet } from "../ui";
+import { Badge, Body, Button, Card, Row, Select, Sheet } from "../ui";
+import { AccessBadges, AccessFields, draftFromPerson, emptyDraft, sameDraft, type AccessDraft, type AccessOverview, type AccessPerson } from "./ModuleAccess";
 import { confirm, useRun } from "../../lib/useRun";
 import { reportSignIn } from "../../lib/admin/signIn";
 import { colors, font, space } from "../../lib/theme";
+import type { Id } from "../../../convex/_generated/dataModel";
 
-type User = Doc<"users">;
+type User = AccessPerson;
 const nameOf = (u: User) => u.fullName || u.name || u.email || "Unknown";
 
-export function UserEditSheet({ user, meId, onClose }: { user: User | null; meId: string | undefined; onClose: () => void }) {
+export function UserEditSheet({
+  person: user,
+  overview,
+  meId,
+  onClose,
+}: {
+  person: User | null;
+  overview: AccessOverview;
+  meId: string | undefined;
+  onClose: () => void;
+}) {
   const setUserActive = useMutation(api.users.adminSetUserActive);
   const setUserRole = useMutation(api.users.adminSetUserRole);
   const setTimezone = useMutation(api.users.adminUpdateUserTimezone);
   const resetPassword = useAction(api.users.adminResetUserPassword);
-  const setEstateRoles = useMutation(api.hub.adminSetEstateRoles);
+  const setUserAccess = useMutation(api.userGroups.setUserAccess);
   const setBranch = useMutation(api.users.adminSetUserBranch);
   const branches = useQuery(api.hub.listBranches);
   const { busy, run } = useRun();
-  const [draft, setDraft] = useState<EstateRole[]>([]);
+  const [draft, setDraft] = useState<AccessDraft>(emptyDraft);
+  const enabled = overview.modules.map((m) => m.key);
+  const readOnly = overview.readOnly;
 
-  // Seed the roles draft whenever a different user is opened.
+  // Seed the access draft whenever a different user is opened.
   const userId = user?._id;
   useEffect(() => {
-    setDraft((user?.estateRoles ?? []) as EstateRole[]);
+    setDraft(user ? draftFromPerson(user, enabled) : emptyDraft());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
   if (!user) return <Sheet open={false} onClose={onClose} title="Edit user">{null}</Sheet>;
 
-  const saved = (user.estateRoles ?? []) as EstateRole[];
-  const dirty = draft.length !== saved.length || draft.some((r) => !saved.includes(r));
+  const dirty = user.role !== "admin" && !sameDraft(draft, draftFromPerson(user, enabled));
+
+  const saveAccess = () =>
+    run(
+      () =>
+        setUserAccess({
+          userId: user._id,
+          groupId: draft.groupId ? (draft.groupId as Id<"userGroups">) : undefined,
+          extraModules: draft.extraModules,
+          estateRoles: draft.estateRoles,
+        }),
+      { success: "Module access saved." }
+    );
+
+  if (readOnly) {
+    return (
+      <Sheet open onClose={onClose} title={nameOf(user)}>
+        <Body small style={{ color: colors.warning }}>Platform view is read-only.</Body>
+        {user.email ? <Body muted>{user.email}</Body> : null}
+        <Body small muted>{user.role === "admin" ? "Admin" : "Agent"}{user.groupName ? ` · ${user.groupName} group` : ""}</Body>
+        <AccessBadges person={user} />
+      </Sheet>
+    );
+  }
 
   return (
-    <Sheet open onClose={onClose} title={`Edit ${nameOf(user)}`}>
+    <Sheet
+      open
+      onClose={onClose}
+      title={`Edit ${nameOf(user)}`}
+      footer={user.role === "admin" ? undefined : <Button title="Save module access" loading={busy} disabled={!dirty} onPress={saveAccess} />}
+    >
       {user.email ? <Body muted>{user.email}</Body> : null}
 
       <Select
@@ -53,18 +92,10 @@ export function UserEditSheet({ user, meId, onClose }: { user: User | null; meId
       />
 
       <View style={{ gap: space.sm }}>
-        <Text style={{ fontSize: font.sm, fontWeight: "600", color: colors.muted }}>SyncEstate roles</Text>
-        {user.role === "admin" ? (
-          <Body small muted>Admins open every module and need no roles.</Body>
-        ) : (
-          <>
-            <CheckList options={ESTATE_ROLES.map((r) => ({ value: r, label: ESTATE_ROLE_LABELS[r] }))} value={draft} onChange={setDraft} />
-            <Body small muted>
-              Roles decide which modules an agent can open. Property manager and Accounts open SyncStay. Valuer, Signing valuer, Valuations admin and Accounts open SyncWorth. Admins open every module that is switched on.
-            </Body>
-            <Button title="Save roles" small disabled={busy || !dirty} onPress={() => run(() => setEstateRoles({ userId: user._id, roles: draft }), { success: "SyncEstate roles updated." })} />
-          </>
-        )}
+        <Text style={{ fontSize: font.sm, fontWeight: "600", color: colors.muted }}>Module access</Text>
+        <AccessBadges person={user} />
+        <AccessFields draft={draft} onChange={setDraft} overview={overview} isAdmin={user.role === "admin"} holdsNow={user.access.map((a) => a.key)} />
+        {dirty ? <Body small style={{ color: colors.warning }}>Unsaved change. Tap Save module access below.</Body> : null}
       </View>
 
       {branches && branches.length > 0 ? (

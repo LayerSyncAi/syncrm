@@ -2,6 +2,7 @@
  * SyncWorth jobs: instructions (VW-01..04), assignment and tracking
  * (VW-10..13) and fees (VW-70..72).
  */
+import { hasEstateRole } from "../lib/modules";
 import { ConvexError, v } from "convex/values";
 import { mutation, query, MutationCtx, QueryCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
@@ -172,7 +173,7 @@ export const valuers = query({
         return {
           userId: u._id,
           name: displayName(u),
-          isSigning: !!u.estateRoles?.includes("signing_valuer"),
+          isSigning: hasEstateRole(u, "signing_valuer"),
           openJobs: jobs.filter((j) => isOpenStatus(j.status)).length,
         };
       })
@@ -413,7 +414,7 @@ async function resolveValuer(ctx: QueryCtx, access: WorthAccess, userId: Id<"use
     !u ||
     u.orgId !== access.orgId ||
     !u.isActive ||
-    !(u.estateRoles?.includes("valuer") || u.estateRoles?.includes("signing_valuer"))
+    !(hasEstateRole(u, "valuer") || hasEstateRole(u, "signing_valuer"))
   ) {
     throw new ConvexError("Choose a valuer from your team");
   }

@@ -14,13 +14,11 @@ import { ConvexError } from "convex/values";
 import { MutationCtx, QueryCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
 import { requireModuleUser } from "../lib/moduleAccess";
-import type { EstateRole } from "../lib/modules";
+import { type EstateRole, type UserLike, hasEstateRole } from "../lib/modules";
 
-type RoleHolder = {
+type RoleHolder = UserLike & {
   _id?: string;
-  role: "admin" | "agent";
   agentMode?: boolean | null;
-  estateRoles?: readonly EstateRole[] | null;
 };
 
 export type WorthCaps = {
@@ -53,7 +51,8 @@ export type WorthCaps = {
 
 /** Pure capability union for a user's roles. */
 export function worthCapabilities(user: RoleHolder): WorthCaps {
-  const has = (r: EstateRole) => !!user.estateRoles?.includes(r);
+  // Group job roles count the same as the person's own.
+  const has = (r: EstateRole) => hasEstateRole(user, r);
   // Agent Mode narrows an admin to their own work, as everywhere else.
   const isDirector = user.role === "admin" && !user.agentMode;
   const valuer = has("valuer");

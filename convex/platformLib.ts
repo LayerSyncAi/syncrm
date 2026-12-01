@@ -80,6 +80,7 @@ export const PURGE_TABLE_ORDER = [
   "pipelineStages",
   "emailLogs",
   "auditLogs",
+  "userGroups",
   // orgId present but reachable only through the org's users:
   "copilotChats",
   "pushSubscriptions",

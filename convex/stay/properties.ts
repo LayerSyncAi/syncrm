@@ -5,6 +5,7 @@
  * row: the landlord, the assigned manager and the fee. Creating one either
  * picks an existing CRM listing or creates a plain Hub property for it.
  */
+import { hasEstateRole } from "../lib/modules";
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
@@ -207,7 +208,7 @@ export const listManagers = query({
       .withIndex("by_org", (q) => q.eq("orgId", access.orgId))
       .take(500);
     return users
-      .filter((u) => u.isActive && (u.role === "admin" || u.estateRoles?.includes("property_manager")))
+      .filter((u) => u.isActive && (u.role === "admin" || hasEstateRole(u, "property_manager")))
       .map((u) => ({ _id: u._id, name: userLabel(u) }))
       .sort((a, b) => a.name.localeCompare(b.name));
   },

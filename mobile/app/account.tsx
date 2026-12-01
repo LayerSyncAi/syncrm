@@ -9,6 +9,7 @@ import { useSession } from "../lib/session";
 import { useRun } from "../lib/useRun";
 import { disablePush, enablePush, pushEnabledHere } from "../lib/push";
 import { ESTATE_ROLE_LABELS } from "../../convex/lib/modules";
+import { MODULES } from "../lib/modules";
 
 const TIMEZONES = ["Africa/Harare", "Africa/Johannesburg", "Africa/Lusaka", "Africa/Windhoek", "Africa/Kinshasa", "Africa/Nairobi", "Europe/London", "UTC"];
 
@@ -48,8 +49,11 @@ export default function Account() {
             { label: "Access", value: user.portalKind ? `${user.portalKind === "tenant" ? "Tenant" : "Landlord"} portal` : user.role === "admin" ? "Admin" : "Agent" },
           ]}
         />
+        {!user.portalKind && hub ? (
+          <Facts items={[{ label: "Modules", value: hub.myModules.length ? hub.myModules.map((k) => MODULES[k].name).join(", ") : "None yet. Ask your administrator." }]} />
+        ) : null}
         {(user.estateRoles ?? []).length > 0 && (
-          <Facts items={[{ label: "Roles", value: (user.estateRoles ?? []).map((r) => ESTATE_ROLE_LABELS[r]).join(", ") }]} />
+          <Facts items={[{ label: "Job roles", value: (user.estateRoles ?? []).map((r) => ESTATE_ROLE_LABELS[r]).join(", ") }]} />
         )}
       </Card>
       <Section title="Notifications">

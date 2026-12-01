@@ -70,53 +70,51 @@ export interface BrandConfig {
   };
 }
 
-const env = process.env;
-
 export const brand: BrandConfig = {
-  name: env.NEXT_PUBLIC_BRAND_NAME ?? "SyncEstate",
-  legalName: env.NEXT_PUBLIC_BRAND_LEGAL_NAME ?? "LayerSync",
-  tagline: env.NEXT_PUBLIC_BRAND_TAGLINE ?? "Smarter real estate. Together.",
-  appDomain: env.NEXT_PUBLIC_BRAND_APP_DOMAIN ?? "app.syncrm.com",
+  name: process.env.NEXT_PUBLIC_BRAND_NAME ?? "SyncEstate",
+  legalName: process.env.NEXT_PUBLIC_BRAND_LEGAL_NAME ?? "LayerSync",
+  tagline: process.env.NEXT_PUBLIC_BRAND_TAGLINE ?? "Smarter real estate. Together.",
+  appDomain: process.env.NEXT_PUBLIC_BRAND_APP_DOMAIN ?? "app.syncrm.com",
 
   contact: {
-    email: env.NEXT_PUBLIC_BRAND_CONTACT_EMAIL ?? "",
-    phone: env.NEXT_PUBLIC_BRAND_CONTACT_PHONE ?? "",
-    address: env.NEXT_PUBLIC_BRAND_CONTACT_ADDRESS ?? "",
+    email: process.env.NEXT_PUBLIC_BRAND_CONTACT_EMAIL ?? "",
+    phone: process.env.NEXT_PUBLIC_BRAND_CONTACT_PHONE ?? "",
+    address: process.env.NEXT_PUBLIC_BRAND_CONTACT_ADDRESS ?? "",
   },
 
   colors: {
-    primary: env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY ?? "#9bd83d",
-    primary600: env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY_600 ?? "#86c42e",
-    primaryForeground: env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY_FG ?? "#0f1419",
+    primary: process.env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY ?? "#9bd83d",
+    primary600: process.env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY_600 ?? "#86c42e",
+    primaryForeground: process.env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY_FG ?? "#0f1419",
     // The SyncEstate green has a hand-picked ink; an agency colour gets a mixed one.
-    primaryInk: env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY_INK ?? (env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY ? undefined : "#3b6812"),
-    sidebar: env.NEXT_PUBLIC_BRAND_COLOR_SIDEBAR ?? "#0f1419",
-    sidebarHover: env.NEXT_PUBLIC_BRAND_COLOR_SIDEBAR_HOVER ?? "#1a2229",
-    sidebarForeground: env.NEXT_PUBLIC_BRAND_COLOR_SIDEBAR_FG ?? "#eef2f3",
-    background: env.NEXT_PUBLIC_BRAND_COLOR_BACKGROUND ?? "#f2f4f3",
-    foreground: env.NEXT_PUBLIC_BRAND_COLOR_FOREGROUND ?? "#0f1419",
-    success: env.NEXT_PUBLIC_BRAND_COLOR_SUCCESS ?? "#3b6812",
-    warning: env.NEXT_PUBLIC_BRAND_COLOR_WARNING ?? "#b45309",
-    danger: env.NEXT_PUBLIC_BRAND_COLOR_DANGER ?? "#d92d20",
-    info: env.NEXT_PUBLIC_BRAND_COLOR_INFO ?? "#1f5fad",
+    primaryInk: process.env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY_INK ?? (process.env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY ? undefined : "#3b6812"),
+    sidebar: process.env.NEXT_PUBLIC_BRAND_COLOR_SIDEBAR ?? "#0f1419",
+    sidebarHover: process.env.NEXT_PUBLIC_BRAND_COLOR_SIDEBAR_HOVER ?? "#1a2229",
+    sidebarForeground: process.env.NEXT_PUBLIC_BRAND_COLOR_SIDEBAR_FG ?? "#eef2f3",
+    background: process.env.NEXT_PUBLIC_BRAND_COLOR_BACKGROUND ?? "#f2f4f3",
+    foreground: process.env.NEXT_PUBLIC_BRAND_COLOR_FOREGROUND ?? "#0f1419",
+    success: process.env.NEXT_PUBLIC_BRAND_COLOR_SUCCESS ?? "#3b6812",
+    warning: process.env.NEXT_PUBLIC_BRAND_COLOR_WARNING ?? "#b45309",
+    danger: process.env.NEXT_PUBLIC_BRAND_COLOR_DANGER ?? "#d92d20",
+    info: process.env.NEXT_PUBLIC_BRAND_COLOR_INFO ?? "#1f5fad",
   },
 
   logos: {
-    favicon: env.NEXT_PUBLIC_BRAND_LOGO_FAVICON ?? "/brand/favicon-32x32.png",
-    icon: env.NEXT_PUBLIC_BRAND_LOGO_ICON ?? "/brand/icon-192x192.png",
-    appleTouch: env.NEXT_PUBLIC_BRAND_LOGO_APPLE ?? "/brand/apple-touch-icon.png",
-    wordmark: env.NEXT_PUBLIC_BRAND_LOGO_WORDMARK ?? "/brand/wordmark.png",
-    og: env.NEXT_PUBLIC_BRAND_LOGO_OG ?? "/brand/og.png",
-    lockup: env.NEXT_PUBLIC_BRAND_LOGO_LOCKUP ?? "/brand/lockup.svg",
-    lockupReversed: env.NEXT_PUBLIC_BRAND_LOGO_REVERSED ?? "/brand/lockup-reversed.svg",
-    mark: env.NEXT_PUBLIC_BRAND_LOGO_MARK ?? "/brand/mark.svg",
-    appIcon: env.NEXT_PUBLIC_BRAND_LOGO_APP_ICON ?? "/brand/app-icon-dark.svg",
+    favicon: process.env.NEXT_PUBLIC_BRAND_LOGO_FAVICON ?? "/brand/favicon-32x32.png",
+    icon: process.env.NEXT_PUBLIC_BRAND_LOGO_ICON ?? "/brand/icon-192x192.png",
+    appleTouch: process.env.NEXT_PUBLIC_BRAND_LOGO_APPLE ?? "/brand/apple-touch-icon.png",
+    wordmark: process.env.NEXT_PUBLIC_BRAND_LOGO_WORDMARK ?? "/brand/wordmark.png",
+    og: process.env.NEXT_PUBLIC_BRAND_LOGO_OG ?? "/brand/og.png",
+    lockup: process.env.NEXT_PUBLIC_BRAND_LOGO_LOCKUP ?? "/brand/lockup.svg",
+    lockupReversed: process.env.NEXT_PUBLIC_BRAND_LOGO_REVERSED ?? "/brand/lockup-reversed.svg",
+    mark: process.env.NEXT_PUBLIC_BRAND_LOGO_MARK ?? "/brand/mark.svg",
+    appIcon: process.env.NEXT_PUBLIC_BRAND_LOGO_APP_ICON ?? "/brand/app-icon-dark.svg",
   },
 
   metadata: {
-    title: env.NEXT_PUBLIC_BRAND_NAME ?? "SyncEstate",
-    description: env.NEXT_PUBLIC_BRAND_DESCRIPTION ?? "Leads, lettings, valuations and finance for estate agencies, on one login",
-    themeColor: env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY ?? "#0f1419",
+    title: process.env.NEXT_PUBLIC_BRAND_NAME ?? "SyncEstate",
+    description: process.env.NEXT_PUBLIC_BRAND_DESCRIPTION ?? "Leads, lettings, valuations and finance for estate agencies, on one login",
+    themeColor: process.env.NEXT_PUBLIC_BRAND_COLOR_PRIMARY ?? "#0f1419",
   },
 };
 
