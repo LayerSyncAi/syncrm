@@ -35,7 +35,7 @@ import { SalesAccess, canSeeSale, devAudit, getDevelopment, requireManage, requi
 import { availabilityStale, effectiveStatus, isExternal } from "./lib";
 import { capitalOf, milestonesReached, overdueBeyondGrace, type PlanTerms } from "./planLib";
 import { logStandEvent } from "./events";
-import { notifyStandChange, onSaleCancelled, onStandSold, recordAgentCommission, reverseAgentCommission } from "./crm";
+import { notifyStandChange, notifyStandsChange, onSaleCancelled, onStandReleased, onStandSold, recordAgentCommission, reverseAgentCommission, reverseAllAgentCommission } from "./crm";
 import { capitalShare } from "./planLib";
 import { userLabel } from "../stay/shared";
 
@@ -265,6 +265,13 @@ export const deleteDevelopment = mutation({
     const posted = (await ctx.db.query("finTransactions").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect()).some((t) => t.developmentId === d._id);
     if (posted) throw new ConvexError("This development has money recorded against it. Archive it instead.");
     for (const st of await ctx.db.query("devStands").withIndex("by_development", (q) => q.eq("developmentId", d._id)).collect()) await ctx.db.delete(st._id);
+    for (const i of await ctx.db.query("devStandInterests").withIndex("by_development", (q) => q.eq("developmentId", d._id)).collect()) await ctx.db.delete(i._id);
+    for (const i of await ctx.db.query("devStandImports").withIndex("by_development", (q) => q.eq("developmentId", d._id)).collect()) await ctx.db.delete(i._id);
+    for (const f of d.planFiles ?? []) await ctx.storage.delete(f.storageId);
+    // Stand leads that wanted this development want any development now.
+    for (const l of await ctx.db.query("leads").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect()) {
+      if (l.standPrefs?.developmentId === d._id) await ctx.db.patch(l._id, { standPrefs: { ...l.standPrefs, developmentId: undefined } });
+    }
     for (const e of await ctx.db.query("devStandEvents").withIndex("by_development", (q) => q.eq("developmentId", d._id)).collect()) await ctx.db.delete(e._id);
     for (const p of await ctx.db.query("devPlans").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect()) {
       if (p.developmentIds.includes(d._id)) await ctx.db.patch(p._id, { developmentIds: p.developmentIds.filter((x) => x !== d._id) });
@@ -522,6 +529,8 @@ export async function cancelSale(ctx: MutationCtx, s: Doc<"finStands">, user: Do
     }
   }
   await onSaleCancelled(ctx, s);
+  // Commission not yet paid to the agent on a sale that fell through.
+  await reverseAllAgentCommission(ctx, s._id);
 }
 
 /** Cancel a sale. The stand goes back on the market; what was paid can be refunded. */
@@ -986,7 +995,7 @@ export const runForOrg = internalMutation({
     for (const s of reserved) {
       await ctx.db.patch(s._id, { status: "available", reservedFor: undefined, updatedAt: Date.now() });
       await logStandEvent(ctx, null, s, "released", { from: "reserved", to: "available", note: `Reservation for ${s.reservedFor?.name ?? "buyer"} ran out` });
-      await notifyStandChange(ctx, s, "available");
+      await onStandReleased(ctx, org._id, s.reservedFor?.leadId);
     }
     // Another agency's hold past its date: the stand is available again (2.1).
     const held = (
@@ -998,8 +1007,9 @@ export const runForOrg = internalMutation({
     for (const s of held) {
       await ctx.db.patch(s._id, { status: "available", external: undefined, updatedAt: Date.now() });
       await logStandEvent(ctx, null, s, "status", { from: "held_other", to: "available", note: "Other agency's hold ran out" });
-      await notifyStandChange(ctx, s, "available");
     }
+    // One alert per agent for everything that came free today (3.4).
+    await notifyStandsChange(ctx, [...reserved, ...held], "available");
     const sales = await ctx.db
       .query("finStands")
       .withIndex("by_org", (q) => q.eq("orgId", org._id))

@@ -123,6 +123,42 @@ export async function onStandReserved(ctx: MutationCtx, orgId: Id<"organizations
   await ctx.db.patch(lead._id, { stageId, devPreviousStageId: lead.devPreviousStageId ?? lead.stageId, updatedAt: Date.now() });
 }
 
+/** A released or lapsed reservation moves the deal back to where it was (3.3). */
+export async function onStandReleased(ctx: MutationCtx, orgId: Id<"organizations">, leadId: Id<"leads"> | undefined) {
+  if (!leadId) return;
+  const lead = await ctx.db.get(leadId);
+  if (!lead || lead.orgId !== orgId || lead.closedAt || lead.devSaleId) return;
+  const stages = await orgStages(ctx, orgId);
+  const current = stages.find((s) => s._id === lead.stageId);
+  if (!current || current.name.trim().toLowerCase() !== "stand reserved") return;
+  // Still reserving another stand for them: stay in Stand reserved.
+  const today = await todayForOrg(ctx, orgId);
+  const stillHeld = (await ctx.db.query("devStands").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).some(
+    (s) => s.reservedFor?.leadId === lead._id && effectiveStatus(s, today) === "reserved"
+  );
+  if (stillHeld) return;
+  const back = stages.find((s) => s._id === lead.devPreviousStageId && !s.isTerminal) ?? stages.find((s) => !s.isTerminal);
+  if (!back) return;
+  await ctx.db.patch(lead._id, { stageId: back._id, devPreviousStageId: undefined, updatedAt: Date.now() });
+}
+
+/**
+ * The deal a new sale should close: the one given if it is still open,
+ * else the buyer's open Stand deal, else a new one. A deal that already
+ * closed on another stand is never re-pointed at a second sale.
+ */
+export async function dealForSale(
+  ctx: MutationCtx,
+  actor: Actor,
+  args: { leadId?: Id<"leads">; contactId?: Id<"contacts">; agentUserId: Id<"users">; developmentId: Id<"finDevelopments"> }
+): Promise<Id<"leads"> | undefined> {
+  if (args.leadId) {
+    const lead = await ctx.db.get(args.leadId);
+    if (lead && lead.orgId === actor.orgId && !lead.closedAt && !lead.devSaleId) return lead._id;
+  }
+  return args.contactId ? ensureStandLead(ctx, actor, { contactId: args.contactId, agentUserId: args.agentUserId, developmentId: args.developmentId }) : undefined;
+}
+
 /** A sale in SyncDev marks the deal Won, with the price as its value (3.3). */
 export async function onStandSold(
   ctx: MutationCtx,
@@ -131,7 +167,7 @@ export async function onStandSold(
 ) {
   if (!sale.leadId) return;
   const lead = await ctx.db.get(sale.leadId);
-  if (!lead || lead.orgId !== orgId) return;
+  if (!lead || lead.orgId !== orgId || lead.devSaleId) return;
   const won = (await orgStages(ctx, orgId)).find((s) => s.isTerminal && s.terminalOutcome === "won");
   if (!won) return;
   const now = Date.now();
@@ -161,47 +197,66 @@ export async function onSaleCancelled(ctx: MutationCtx, sale: Doc<"finStands">) 
 // ── 3.4 Stands that free up ──────────────────────────────────────────
 
 /**
- * A stand is back on the market, or sold by another agency. Tell the agents
- * of leads interested in it, and (when it is free again) of open Stand leads
- * whose wishes fit it: development, size and budget.
+ * Stands back on the market, or sold by another agency. Tell the agents of
+ * leads interested in them, and (when free again) of open Stand leads whose
+ * wishes fit: development, size and budget. One alert per agent however many
+ * stands changed, and the agency's leads are read once.
  */
-export async function notifyStandChange(ctx: MutationCtx, stand: Doc<"devStands">, change: "available" | "sold_other") {
-  const dev = await ctx.db.get(stand.developmentId);
-  if (!dev) return;
-  const org = await ctx.db.get(stand.orgId);
-  const interests = await ctx.db
-    .query("devStandInterests")
-    .withIndex("by_stand", (q) => q.eq("standId", stand._id))
-    .collect();
-  const agents = new Map<string, string[]>();
-  const addFor = (agent: Id<"users"> | undefined, who: string) => {
+export async function notifyStandsChange(ctx: MutationCtx, stands: Doc<"devStands">[], change: "available" | "sold_other") {
+  if (!stands.length) return;
+  const orgId = stands[0].orgId;
+  const org = await ctx.db.get(orgId);
+  const devs = new Map<string, Doc<"finDevelopments"> | null>();
+  const leads =
+    change === "available" && crmOn(org)
+      ? (await ctx.db.query("leads").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).filter((l) => l.interestType === "stand" && !l.closedAt && !l.isArchived)
+      : [];
+  // agent -> stand -> names
+  const byAgent = new Map<string, Map<string, { stand: Doc<"devStands">; names: string[] }>>();
+  const add = (agent: Id<"users"> | undefined, stand: Doc<"devStands">, who: string) => {
     if (!agent) return;
-    agents.set(agent, [...(agents.get(agent) ?? []), who]);
+    const m = byAgent.get(agent) ?? new Map();
+    const e = m.get(stand._id) ?? { stand, names: [] };
+    e.names.push(who);
+    m.set(stand._id, e);
+    byAgent.set(agent, m);
   };
-  for (const i of interests) addFor(i.agentUserId ?? i.createdByUserId, i.name);
-  if (change === "available" && crmOn(org)) {
-    const leads = await ctx.db
-      .query("leads")
-      .withIndex("by_org", (q) => q.eq("orgId", stand.orgId))
+  for (const stand of stands) {
+    if (!devs.has(stand.developmentId)) devs.set(stand.developmentId, await ctx.db.get(stand.developmentId));
+    const dev = devs.get(stand.developmentId);
+    if (!dev) continue;
+    const interests = await ctx.db
+      .query("devStandInterests")
+      .withIndex("by_stand", (q) => q.eq("standId", stand._id))
       .collect();
-    const already = new Set(interests.map((i) => i.leadId as string | undefined).filter(Boolean));
+    for (const i of interests) add(i.agentUserId ?? i.createdByUserId, stand, i.name);
+    const already = new Set(interests.map((i) => i.contactId as string));
     for (const l of leads) {
-      if (l.interestType !== "stand" || l.closedAt || l.isArchived || already.has(l._id)) continue;
-      if (standFits({ developmentId: dev._id, sizeSqm: stand.sizeSqm, price: stand.price, currency: dev.currency }, { ...l.standPrefs, budgetMax: l.budgetMax, budgetCurrency: l.budgetCurrency })) addFor(l.ownerUserId, l.fullName);
+      if (already.has(l.contactId)) continue;
+      if (standFits({ developmentId: dev._id, sizeSqm: stand.sizeSqm, price: stand.price, currency: dev.currency }, { ...l.standPrefs, budgetMax: l.budgetMax, budgetCurrency: l.budgetCurrency })) add(l.ownerUserId, stand, l.fullName);
     }
   }
-  const href = `/app/dev/developments/${dev._id}?stand=${stand._id}`;
-  for (const [agent, names] of agents) {
-    const list = names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
+  for (const [agent, m] of byAgent) {
+    const items = [...m.values()];
+    const first = items[0];
+    const dev = devs.get(first.stand.developmentId);
+    const names = [...new Set(items.flatMap((x) => x.names))];
+    const who = names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
+    const one = items.length === 1;
+    const what = one ? `Stand ${first.stand.number}${dev ? ` in ${dev.name}` : ""}` : `${items.length} stands (${items.slice(0, 4).map((x) => x.stand.number).join(", ")}${items.length > 4 ? "..." : ""})`;
     await notifyUsers(ctx, [agent as Id<"users">], {
-      orgId: stand.orgId,
+      orgId,
       module: "dev",
       kind: change === "available" ? "dev_stand_free" : "dev_stand_gone",
-      title: change === "available" ? `Stand ${stand.number} in ${dev.name} is available again` : `Stand ${stand.number} in ${dev.name} was sold by another agency`,
-      body: change === "available" ? `It suits ${list}. Reach them before another agency does.` : `${list} ${names.length === 1 ? "was" : "were"} interested in it.`,
-      href,
+      title: change === "available" ? `${what} ${one ? "is" : "are"} available again` : `${what} ${one ? "was" : "were"} sold by another agency`,
+      body: change === "available" ? `${one ? "It suits" : "They suit"} ${who}. Reach them before another agency does.` : `${who} ${names.length === 1 ? "was" : "were"} interested.`,
+      href: one ? `/app/dev/developments/${first.stand.developmentId}?stand=${first.stand._id}` : `/app/dev/developments/${first.stand.developmentId}`,
     });
   }
+}
+
+export async function notifyStandChange(ctx: MutationCtx, stand: Doc<"devStands">, change: "available" | "sold_other") {
+  await notifyStandsChange(ctx, [stand], change);
 }
 
 // ── 3.2 Interest in stands ───────────────────────────────────────────
@@ -334,17 +389,19 @@ export const listInterests = query({
     return rows
       .map((r) => {
         const s = stands.get(r.standId);
+        const mine = (r.agentUserId ?? r.createdByUserId) === access.user._id;
+        const open = access.canManage || mine;
         return {
           _id: r._id,
           standId: r.standId,
           standNumber: s?.number ?? "",
           standStatus: s ? effectiveStatus(s, today) : ("available" as const),
-          name: r.name,
-          phone: r.phone ?? "",
-          note: r.note ?? "",
-          leadId: r.leadId ?? null,
+          name: open ? r.name : "Another agent's buyer",
+          phone: open ? r.phone ?? "" : "",
+          note: open ? r.note ?? "" : "",
+          leadId: open ? r.leadId ?? null : null,
           agentName: userLabel(users.get((r.agentUserId ?? r.createdByUserId) as string)),
-          mine: (r.agentUserId ?? r.createdByUserId) === access.user._id,
+          mine,
           createdAt: r.createdAt,
         };
       })
@@ -365,15 +422,20 @@ export const standLeads = query({
     const dev = await ctx.db.get(stand.developmentId);
     const users = new Map((await ctx.db.query("users").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect()).map((u) => [u._id as string, u]));
     const interests = await ctx.db.query("devStandInterests").withIndex("by_stand", (q) => q.eq("standId", stand._id)).collect();
-    const interested = interests.map((i) => ({
-      _id: i._id,
-      name: i.name,
-      phone: i.phone ?? "",
-      note: i.note ?? "",
-      leadId: i.leadId ?? null,
-      agentName: userLabel(users.get((i.agentUserId ?? i.createdByUserId) as string)),
-      canRemove: access.canManage || (i.agentUserId ?? i.createdByUserId) === access.user._id,
-    }));
+    // An agent sees only their own people's names and numbers (5.1).
+    const interested = interests.map((i) => {
+      const mine = (i.agentUserId ?? i.createdByUserId) === access.user._id;
+      const open = access.canManage || mine;
+      return {
+        _id: i._id,
+        name: open ? i.name : "Another agent's buyer",
+        phone: open ? i.phone ?? "" : "",
+        note: open ? i.note ?? "" : "",
+        leadId: open ? i.leadId ?? null : null,
+        agentName: userLabel(users.get((i.agentUserId ?? i.createdByUserId) as string)),
+        canRemove: open,
+      };
+    });
     const crm = crmOn(access.org);
     const fitting: Array<{ leadId: Id<"leads">; name: string; phone: string; agentName: string }> = [];
     if (crm && dev) {
@@ -518,10 +580,25 @@ export async function recordAgentCommission(
   });
 }
 
-/** A reversed payment takes its agent commission back (unless already paid out). */
+/**
+ * A reversed payment takes its agent commission back (unless already paid
+ * out). Call after the sale is recomputed: if it is no longer fully paid,
+ * the "fully paid" commission goes back too.
+ */
 export async function reverseAgentCommission(ctx: MutationCtx, saleId: Id<"finStands">, reference: string) {
   const rows = await ctx.db.query("devAgentCommissions").withIndex("by_sale", (q) => q.eq("saleId", saleId)).collect();
-  for (const r of rows) if (r.reference === reference && r.status === "pending") await ctx.db.patch(r._id, { status: "reversed" });
+  const sale = await ctx.db.get(saleId);
+  const unpaid = !!sale && sale.balance > 0;
+  for (const r of rows) {
+    if (r.status !== "pending") continue;
+    if (r.reference === reference || (unpaid && r.reference === "fully paid")) await ctx.db.patch(r._id, { status: "reversed" });
+  }
+}
+
+/** A cancelled sale: commission not yet paid to the agent is taken back. */
+export async function reverseAllAgentCommission(ctx: MutationCtx, saleId: Id<"finStands">) {
+  const rows = await ctx.db.query("devAgentCommissions").withIndex("by_sale", (q) => q.eq("saleId", saleId)).collect();
+  for (const r of rows) if (r.status === "pending") await ctx.db.patch(r._id, { status: "reversed" });
 }
 
 /** Agents' commission on stand sales: an agent's own, or everyone's for managers (SyncFinance's "owed to agents"). */

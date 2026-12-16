@@ -91,7 +91,7 @@ export function StandTile({
     stand.external?.agency ? `By ${stand.external.agency}` : "",
     stand.agentName ? `Agent: ${stand.agentName}` : "",
     stand.sizeSqm ? `${stand.sizeSqm} m²` : "",
-    stand.interested.length ? `${stand.interested.length} interested: ${stand.interested.join(", ")}` : "",
+    stand.interestedCount ? `${stand.interestedCount} interested${stand.interested.length ? `: ${stand.interested.join(", ")}` : ""}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -110,9 +110,9 @@ export function StandTile({
     >
       {overdue && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-danger" aria-label="Overdue" />}
       {selected && <CheckCircle2 className="absolute left-1 top-1 h-3.5 w-3.5 text-primary-600" aria-hidden />}
-      {stand.interested.length > 0 && stand.status !== "sold" && (
-        <span className="absolute bottom-1 right-1 rounded-full bg-primary-600 px-1 text-[10px] font-semibold leading-4 text-white" aria-label={`${stand.interested.length} interested`}>
-          {stand.interested.length}
+      {stand.interestedCount > 0 && stand.status !== "sold" && (
+        <span className="absolute bottom-1 right-1 rounded-full bg-primary-600 px-1 text-[10px] font-semibold leading-4 text-white" aria-label={`${stand.interestedCount} interested`}>
+          {stand.interestedCount}
         </span>
       )}
       <span className="max-w-full truncate text-sm font-semibold">{stand.number}</span>

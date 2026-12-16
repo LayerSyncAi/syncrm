@@ -84,7 +84,18 @@ export const undoImport = mutation({
         .withIndex("by_development", (q) => q.eq("developmentId", imp.developmentId))
         .collect()
     ).filter((s) => s.importId === imp._id);
-    const used = stands.find((s) => s.status !== "available" || s.saleId);
+    // A stand ever sold keeps its record, even after the sale was cancelled.
+    const sold = new Set(
+      (
+        await ctx.db
+          .query("finStands")
+          .withIndex("by_development", (q) => q.eq("developmentId", imp.developmentId))
+          .collect()
+      )
+        .map((x) => x.devStandId as string | undefined)
+        .filter(Boolean)
+    );
+    const used = stands.find((s) => s.status !== "available" || s.saleId || sold.has(s._id));
     if (used) throw new ConvexError(`Stand ${used.number} has been reserved, sold or marked since. Change it back first.`);
     for (const s of stands) {
       for (const e of await ctx.db.query("devStandEvents").withIndex("by_stand", (q) => q.eq("standId", s._id)).collect()) await ctx.db.delete(e._id);
@@ -131,6 +142,9 @@ export const attachPlanFile = mutation({
     const access = await requireSales(ctx);
     requireManage(access);
     const dev = await getDevelopment(ctx, access.orgId, args.developmentId);
+    // Only a file uploaded just now, so an id from elsewhere cannot be attached.
+    const meta = await ctx.db.system.get(args.storageId);
+    if (!meta || Date.now() - meta._creationTime > 15 * 60_000) throw new ConvexError("Upload the plan again");
     const files = dev.planFiles ?? [];
     if (files.length >= 20) throw new ConvexError("A development keeps up to 20 plans. Remove one first.");
     await ctx.db.patch(dev._id, { planFiles: [...files, { storageId: args.storageId, fileName: args.fileName.trim() || "Layout plan", uploadedAt: Date.now() }], updatedAt: Date.now() });

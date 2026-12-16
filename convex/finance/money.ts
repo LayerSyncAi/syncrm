@@ -5,6 +5,7 @@
  *
  * Rent and deposits are recorded in SyncStay and arrive through posting.ts.
  */
+import { reverseAgentCommission } from "../dev/crm";
 import { ConvexError, v } from "convex/values";
 import { mutation, query, MutationCtx, QueryCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
@@ -301,7 +302,11 @@ export const reverse = mutation({
 /** Records that summarise money keep up after a reversal. */
 export async function afterReverse(ctx: MutationCtx, tx: Doc<"finTransactions">) {
   if (tx.invoiceId) await recomputeInvoice(ctx, tx.invoiceId);
-  if (tx.standId) await recomputeStand(ctx, tx.standId);
+  if (tx.standId) {
+    await recomputeStand(ctx, tx.standId);
+    // The agent's share of commission on a reversed stand receipt goes back too (Sync Dev 3.5).
+    if (tx.kind === "receipt" && tx.number) await reverseAgentCommission(ctx, tx.standId, tx.number);
+  }
 }
 
 // ── Lists ────────────────────────────────────────────────────────────

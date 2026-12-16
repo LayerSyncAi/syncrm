@@ -15,7 +15,7 @@ import { devStandType, devPhase } from "../schemas/devShared";
 import { SalesAccess, canSeeSale, devAudit, getDevelopment, requireManage, requireSales } from "./access";
 import { insertStand, upsertBuyer } from "./sales";
 import { logStandEvent } from "./events";
-import { ensureStandLead, notifyStandChange, onStandReserved } from "./crm";
+import { dealForSale, ensureStandLead, notifyStandChange, notifyStandsChange, onStandReleased, onStandReserved } from "./crm";
 import {
   EXTERNAL_STATUSES,
   STATUS_NAMES,
@@ -62,7 +62,12 @@ export const list = query({
     // Who is interested in each stand (3.2): "3 interested" on the stand.
     const interestRows = await ctx.db.query("devStandInterests").withIndex("by_development", (q) => q.eq("developmentId", dev._id)).collect();
     const interested = new Map<string, string[]>();
-    for (const i of interestRows) interested.set(i.standId, [...(interested.get(i.standId) ?? []), i.name]);
+    // An agent sees the names of their own people only; everyone sees how many (5.1).
+    const interestCount = new Map<string, number>();
+    for (const i of interestRows) {
+      interestCount.set(i.standId, (interestCount.get(i.standId) ?? 0) + 1);
+      if (access.canManage || (i.agentUserId ?? i.createdByUserId) === access.user._id) interested.set(i.standId, [...(interested.get(i.standId) ?? []), i.name]);
+    }
     const confirmedBy = dev.availabilityConfirmedByUserId ? users.get(dev.availabilityConfirmedByUserId) : undefined;
     return {
       development: {
@@ -119,6 +124,7 @@ export const list = query({
             external: isExternal(status) ? s.external ?? null : null,
             agentName: agentId ? userLabel(users.get(agentId)) : "",
             interested: interested.get(s._id) ?? [],
+            interestedCount: interestCount.get(s._id) ?? 0,
             notes: s.notes ?? "",
             sale:
               sale && visible
@@ -321,6 +327,7 @@ export const release = mutation({
     if (!access.canManage && s.reservedFor?.byUserId !== access.user._id) throw new ConvexError("Only the person who reserved it or a sales manager can release it");
     await ctx.db.patch(s._id, { status: "available", reservedFor: undefined, updatedAt: Date.now() });
     await logStandEvent(ctx, access.user, s, "released", { from: "reserved", to: "available", note: s.reservedFor ? `Was for ${s.reservedFor.name}` : undefined });
+    await onStandReleased(ctx, access.orgId, s.reservedFor?.leadId);
     await notifyStandChange(ctx, s, "available");
     await devAudit(ctx, access, { action: "dev.stand_release", description: `Released stand ${s.number}`, targetType: "devStand", targetId: s._id });
   },
@@ -451,9 +458,10 @@ export const sell = mutation({
       contactIdArg = contactIdArg ?? lead.contactId;
     }
     const buyerContactId = await upsertBuyer(ctx, access, { contactId: contactIdArg, name: args.buyerName, email: args.buyerEmail, phone: args.buyerPhone });
-    // The deal: the one named, the reservation's, or the buyer's open Stand deal (3.1, 3.3).
+    // The deal: the one named, the reservation's, or the buyer's open Stand
+    // deal, never one already closed on another stand (3.1, 3.3).
     if (!leadId && s.reservedFor?.leadId && (!s.reservedFor.contactId || s.reservedFor.contactId === buyerContactId)) leadId = s.reservedFor.leadId;
-    if (!leadId && buyerContactId) leadId = await ensureStandLead(ctx, access, { contactId: buyerContactId, agentUserId, developmentId: s.developmentId });
+    leadId = await dealForSale(ctx, access, { leadId, contactId: buyerContactId, agentUserId, developmentId: s.developmentId });
     const saleId = await insertStand(ctx, access, {
       leadId,
       developmentId: s.developmentId,
@@ -535,6 +543,7 @@ export const setStatus = mutation({
     );
     const now = Date.now();
     let changed = 0;
+    const changedStands: typeof stands = [];
     for (const l of lines) {
       if (!l.change) continue;
       const st = stands.find((x) => x._id === l.stand._id)!;
@@ -559,9 +568,11 @@ export const setStatus = mutation({
         note: [args.agency?.trim(), args.notes?.trim()].filter(Boolean).join(": ") || undefined,
         at: now,
       });
-      if (args.status === "available" || args.status === "sold_other") await notifyStandChange(ctx, st, args.status);
+      changedStands.push(st);
       changed++;
     }
+    // One alert per agent for the whole change (3.4).
+    if (args.status === "available" || args.status === "sold_other") await notifyStandsChange(ctx, changedStands, args.status);
     const skipped = lines.filter((l) => !l.change).map((l) => ({ number: l.stand.number, reason: l.reason ?? "" }));
     if (changed) {
       await devAudit(ctx, access, {
