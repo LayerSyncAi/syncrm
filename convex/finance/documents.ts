@@ -111,6 +111,8 @@ export function invoiceDocument(inv: {
 export function rentInvoiceDocument(inv: {
   agency: Agency;
   number: string;
+  /** False for charges raised before invoice numbering (before the backfill). */
+  hasNumber?: boolean;
   issuedOn: string;
   dueDate: string;
   period: string | null;
@@ -144,7 +146,10 @@ export function rentInvoiceDocument(inv: {
       ["Total", m(inv.amount, c)],
       ...(inv.paid > 0 ? ([["Paid", m(inv.paid, c)], ["Still to pay", m(inv.outstanding, c)]] as Array<[string, string]>) : []),
     ],
-    notes: [`Please quote ${inv.number} as the reference when you pay.`],
+    notes:
+      inv.status === "paid" || inv.status === "cancelled"
+        ? []
+        : [`Please quote ${inv.hasNumber === false ? "your name and unit" : inv.number} as the reference when you pay.`],
     stamp: inv.status === "cancelled" ? "CANCELLED" : inv.status === "paid" ? "PAID" : undefined,
     fileName: `Invoice_${inv.number}_${inv.tenantName}`,
   };
@@ -351,10 +356,22 @@ export function transactionListDocument(s: {
   agency: Agency;
   title: string;
   printedOn: string;
-  rows: Array<{ date: string; number: string; description: string; party: string; accounts: string; currency: string; moneyIn: number; moneyOut: number }>;
+  rows: Array<{
+    date: string;
+    number: string;
+    description: string;
+    party: string;
+    accounts: string;
+    currency: string;
+    moneyIn: number;
+    moneyOut: number;
+    /** False for transfers and opening balances, which the totals leave out (as on screen). */
+    inTotals?: boolean;
+  }>;
 }): FinanceDocument {
   const totals = new Map<string, { in: number; out: number }>();
   for (const r of s.rows) {
+    if (r.inTotals === false) continue;
     const t = totals.get(r.currency) ?? { in: 0, out: 0 };
     t.in += r.moneyIn;
     t.out += r.moneyOut;
@@ -381,8 +398,8 @@ export function transactionListDocument(s: {
       },
     ],
     totals: [...totals.entries()].flatMap(([cur, t]) => [
-      [`Money in (${cur})`, m(t.in, cur)],
-      [`Money out (${cur})`, m(t.out, cur)],
+      [`Money in (${cur}), excluding transfers`, m(t.in, cur)],
+      [`Money out (${cur}), excluding transfers`, m(t.out, cur)],
     ]) as Array<[string, string]>,
     notes: [`${s.rows.length} item${s.rows.length === 1 ? "" : "s"}.`],
     fileName: `Transactions_${s.title}`,

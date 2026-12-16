@@ -243,7 +243,10 @@ export const cashBook = query({
     const accNames = new Map((await listAccounts(ctx, access.orgId)).map((x) => [x._id as string, x.name]));
     // What each transaction was for: whose money (ledgers and categories), or
     // for a transfer, the other account.
+    const forCache = new Map<string, string>();
     const forOf = async (txId: Id<"finTransactions">) => {
+      const hit = forCache.get(txId);
+      if (hit !== undefined) return hit;
       const all = await ctx.db
         .query("finLines")
         .withIndex("by_tx", (q) => q.eq("txId", txId))
@@ -252,7 +255,9 @@ export const cashBook = query({
         .filter((x) => x.ledger)
         .map((x) => (x.categoryId ? cats.get(x.categoryId) : LEDGER_LABELS[x.ledger!]) ?? "");
       const others = all.filter((x) => x.accountId && x.accountId !== a._id).map((x) => accNames.get(x.accountId!) ?? "");
-      return [...new Set([...parts, ...others.map((n) => (n ? `Transfer: ${n}` : ""))].filter(Boolean))].join(", ");
+      const label = [...new Set([...parts, ...others.map((n) => (n ? `Transfer: ${n}` : ""))].filter(Boolean))].join(", ");
+      forCache.set(txId, label);
+      return label;
     };
     let running = opening;
     const sorted = lines

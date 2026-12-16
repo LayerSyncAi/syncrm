@@ -71,7 +71,7 @@ export async function downloadAccountStatement(
         rows: [
           { date: range.from, number: "", description: "Opening balance", party: "", forWhat: "", moneyIn: null, moneyOut: null, balance: cb.opening },
           ...cb.rows.map((r) => ({ ...r, moneyIn: r.moneyIn || null, moneyOut: r.moneyOut || null })),
-          { date: range.to, number: "", description: "Closing balance", party: "", forWhat: "", moneyIn: moneyIn, moneyOut: moneyOut, balance: cb.closing },
+          { date: range.to, number: "", description: "Closing balance", party: "", forWhat: "", moneyIn: null, moneyOut: null, balance: cb.closing },
         ],
       },
     ],
@@ -99,12 +99,16 @@ export async function downloadTransactionList(
     .map((r) => ({
       date: r.date,
       number: r.number,
-      description: r.description,
+      // A transfer with no account picked nets to zero: name what it moved.
+      description:
+        r.kind === "transfer" && r.amount === 0 ? `${r.description} (moved ${money(r.gross, r.currency)} between accounts)` : r.description,
       party: r.counterparty,
       accounts: r.accounts,
       currency: r.currency,
       moneyIn: r.amount > 0 ? r.amount : 0,
       moneyOut: r.amount < 0 ? -r.amount : 0,
+      // Same rule as the screen's tiles: transfers and opening balances aren't income or spending.
+      inTotals: r.kind !== "transfer" && r.kind !== "opening",
     }))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   if (format === "pdf") {

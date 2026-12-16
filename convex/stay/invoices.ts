@@ -142,7 +142,10 @@ export async function emailInvoice(
       issued: dateLabel(todayIn(settings.timezone, charge.createdAt)),
       period: charge.period ? periodLabel(charge.period, true) : charge.description,
       dueDate: dateLabel(charge.dueDate),
+      // What is still to pay; a charge already settled (say from credit) says so
+      // instead of asking for the full amount again.
       amount: formatAmount(outstanding(charge) || charge.amount, charge.currency),
+      paidInFull: outstanding(charge) === 0,
       property: `${label.propertyName}, ${label.unitLabel}`,
       balance: formatAmount(acc.balance, charge.currency),
       chargeId: charge._id,

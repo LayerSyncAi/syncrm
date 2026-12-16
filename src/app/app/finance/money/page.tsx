@@ -79,6 +79,8 @@ function FinanceMoney() {
   }, [search]);
 
   const validRange = !!from && !!to && from <= to;
+  // A stale or mistyped ?account= link shows every account instead of an error.
+  const pickedAccount = fin?.accounts.some((a) => a._id === accountId) ? accountId : "";
   const rows = useQuery(
     api.finance.money.list,
     isStaff && validRange
@@ -86,7 +88,7 @@ function FinanceMoney() {
           from,
           to,
           q: debounced.trim() || undefined,
-          accountId: (accountId || undefined) as Id<"finAccounts"> | undefined,
+          accountId: (pickedAccount || undefined) as Id<"finAccounts"> | undefined,
           kind: (kind || undefined) as Kind | undefined,
         }
       : "skip"
@@ -95,7 +97,7 @@ function FinanceMoney() {
   // One account picked: its opening and closing balance, counting transfers.
   const cashBook = useQuery(
     api.finance.reports.cashBook,
-    isStaff && validRange && accountId ? { accountId: accountId as Id<"finAccounts">, from, to } : "skip"
+    isStaff && validRange && pickedAccount ? { accountId: pickedAccount as Id<"finAccounts">, from, to } : "skip"
   );
 
   const pdf = useFinancePdf();
@@ -164,7 +166,7 @@ function FinanceMoney() {
     setDownloading(format);
     try {
       const logo = format === "pdf" ? (await convex.query(api.branding.get, {}).catch(() => null))?.logoUrl : null;
-      const account = fin.accounts.find((a) => a._id === accountId);
+      const account = fin.accounts.find((a) => a._id === pickedAccount);
       const printedOn = fin.today;
       if (account && !kind && !debounced.trim()) {
         const cb = await convex.query(api.finance.reports.cashBook, { accountId: account._id, from, to });
@@ -329,7 +331,7 @@ function FinanceMoney() {
               </div>
               <div className="space-y-2">
                 <Label>Account</Label>
-                <Select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                <Select value={pickedAccount} onChange={(e) => setAccountId(e.target.value)}>
                   <option value="">All accounts</option>
                   {fin.accounts.map((a) => (
                     <option key={a._id} value={a._id}>
@@ -357,7 +359,7 @@ function FinanceMoney() {
             {!validRange && <p className="mt-2 text-sm text-danger">The start date must be on or before the end date.</p>}
           </div>
 
-          {accountId && cashBook && !kind && !debounced.trim() ? (
+          {pickedAccount && cashBook && !kind && !debounced.trim() ? (
             <div className="grid gap-3 sm:grid-cols-4">
               <StatTile label="Opening balance" value={money(cashBook.opening, cashBook.account.currency)} />
               <StatTile
@@ -383,7 +385,7 @@ function FinanceMoney() {
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-text-muted">
-              {accountId && !kind && !debounced.trim() ? "Download the account statement:" : "Download what is shown:"}
+              {pickedAccount && !kind && !debounced.trim() ? "Download the account statement:" : "Download what is shown:"}
             </span>
             <Button variant="secondary" size="sm" className="gap-1.5" disabled={!!downloading || rows === undefined} onClick={() => downloadStatement("pdf")}>
               <Download className="h-3.5 w-3.5" />

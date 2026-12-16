@@ -138,7 +138,23 @@ export const get = query({
       credit: acc.credit,
       oldestOverdue: acc.oldestOverdue,
       statement: acc.statement.lines,
-      charges: acc.charges
+      charges: (
+        await Promise.all(
+          acc.charges.map(async (c) => {
+            // The daily job marks an invoice handled even when it could not be
+            // emailed (no tenant email, ended lease), so read the email log.
+            const sentLog = c.invoiceEmailedAt
+              ? (
+                  await ctx.db
+                    .query("emailLogs")
+                    .withIndex("by_related", (q) => q.eq("relatedType", "stayCharge").eq("relatedId", c._id))
+                    .take(20)
+                ).find((l) => l.kind === "stay_rent_invoice" && l.status === "sent")
+              : undefined;
+            return { ...c, emailedAt: sentLog?.createdAt ?? null };
+          })
+        )
+      )
         .sort((a, b) => (a.dueDate < b.dueDate ? 1 : -1))
         .map((c) => ({
           _id: c._id,
@@ -151,7 +167,7 @@ export const get = query({
           status: c.status,
           cancelReason: c.cancelReason ?? null,
           invoiceNumber: c.invoiceNumber ?? null,
-          emailedAt: c.invoiceEmailedAt ?? null,
+          emailedAt: c.emailedAt,
         })),
       payments: acc.payments
         .sort((a, b) => (a.paidOn < b.paidOn ? 1 : a.paidOn > b.paidOn ? -1 : b.createdAt - a.createdAt))

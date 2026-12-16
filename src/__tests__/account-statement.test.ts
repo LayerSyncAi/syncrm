@@ -48,12 +48,16 @@ describe("transaction list", () => {
       rows: [
         { date: "2026-12-02", number: "RC-1", description: "Rent", party: "A", accounts: "Trust", currency: "USD", moneyIn: 100, moneyOut: 0 },
         { date: "2026-12-03", number: "RC-2", description: "Rent", party: "B", accounts: "Trust", currency: "USD", moneyIn: 50, moneyOut: 0 },
+        // A transfer out of the account: listed, but left out of the totals like the screen's tiles.
+        { date: "2026-12-04", number: "TR-1", description: "To call", party: "", accounts: "Trust", currency: "USD", moneyIn: 0, moneyOut: 1000, inTotals: false },
       ],
     });
     expect(doc.tables![0].head).not.toContain("Balance");
+    expect(doc.tables![0].body).toHaveLength(3);
     expect(doc.totals).toEqual([
-      ["Money in (USD)", expect.stringContaining("150")],
-      ["Money out (USD)", expect.stringContaining("0")],
+      ["Money in (USD), excluding transfers", expect.stringContaining("150")],
+      ["Money out (USD), excluding transfers", expect.stringContaining("0")],
     ]);
+    expect(doc.totals![1][1]).not.toContain("1,000");
   });
 });
