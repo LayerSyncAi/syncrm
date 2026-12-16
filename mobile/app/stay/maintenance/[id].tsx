@@ -84,7 +84,20 @@ export default function MaintenanceDetail() {
                 variant={req.status === s.value ? "primary" : "secondary"}
                 title={s.label}
                 disabled={busy}
-                onPress={() => run(() => setStatus({ id, status: s.value }))}
+                onPress={async () => {
+                  // Closing a job whose cost the landlord hasn't approved: say what that means first.
+                  const closingPending = s.value === "done" && approval?.status === "pending";
+                  if (
+                    closingPending &&
+                    !(await confirm(
+                      "Landlord approval pending",
+                      "The landlord hasn't approved this repair yet. Its cost stays off their statement and can't be paid from trust until they approve. Mark it done anyway?",
+                      "Mark done"
+                    ))
+                  )
+                    return;
+                  await run(() => setStatus({ id, status: s.value, closeWithPendingApproval: closingPending || undefined }));
+                }}
               />
             ))}
           </Row>

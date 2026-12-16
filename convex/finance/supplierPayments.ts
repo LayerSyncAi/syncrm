@@ -12,7 +12,8 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query, MutationCtx, QueryCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
-import { nameMaps } from "../stay/shared";
+import { nameMaps, todayForOrg } from "../stay/shared";
+import { checkDate } from "./lib";
 import { formatAmount } from "../stay/ledger";
 import { METHOD_LABELS } from "../stay/validators";
 import { approvalHold, HOLD_MESSAGES } from "../stay/repairApproval";
@@ -150,6 +151,11 @@ export async function prepareSupplierPayment(
   args: SupplierPaymentInput & { number: string },
   checked: { account: Doc<"finAccounts"> }
 ): Promise<Id<"finSupplierPayments">> {
+  // The same date rule as posting, so a payment that could never be approved
+  // (a closed month, a future date) is refused now, not at the director's step.
+  const settings = await getSettings(ctx, access.orgId);
+  const dateErr = checkDate(args.date, await todayForOrg(ctx, access.orgId), settings.lockedThrough);
+  if (dateErr) throw new ConvexError(dateErr);
   const id = await ctx.db.insert("finSupplierPayments", {
     orgId: access.orgId,
     number: args.number,
