@@ -14,11 +14,9 @@ import { authToasts } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { AuthLayout, RequiredLabel } from "@/components/auth/auth-layout";
 import { brand } from "@/config/brand";
-import { LEGAL_VERSIONS } from "@/lib/legal";
 import { markActiveNow } from "@/hooks/useIdleSignOut";
 import { signInErrorMessage } from "@/lib/signInErrorMessage";
 
-type AuthMode = "signIn" | "signUp";
 type SubmitState = "idle" | "submitting" | "success";
 
 // Module-level guard for the "already authenticated, move forward" redirect.
@@ -34,21 +32,14 @@ export default function LoginPage() {
   const router = useRouter();
   const { signIn } = useAuthActions();
   const { isLoading: authLoading, isSessionAuthenticated } = useAuth();
-  const setupOrganization = useMutation(api.organizations.setupOrganization);
   const recordLogin = useMutation(api.logs.recordLogin);
 
-  const [mode, setMode] = useState<AuthMode>("signIn");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
-  const [orgName, setOrgName] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitState, setSubmitState] = useState<SubmitState>("idle");
   const [shake, setShake] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   useEffect(() => {
     if (process.env.NODE_ENV === "development") {
@@ -61,8 +52,8 @@ export default function LoginPage() {
 
   // If the client already holds a valid session when landing on /login (e.g. a
   // PWA cold-launch where the client token rehydrated), move forward to the app
-  // once. Gated on submitState === "idle" so it never races the sign-up flow,
-  // which must finish setupOrganization before navigating. The module-level
+  // once. Gated on submitState === "idle" so it never races a sign-in in
+  // progress, which navigates by itself once it finishes. The module-level
   // didAttemptForward flag ensures this fires at most once per page load, so a
   // middleware bounce back to /login cannot loop.
   useEffect(() => {
@@ -83,62 +74,20 @@ export default function LoginPage() {
     setSubmitState("submitting");
 
     try {
-      if (mode === "signUp") {
-        if (password !== confirmPassword) {
-          setError("Passwords do not match");
-          setSubmitState("idle");
-          return;
-        }
-        if (password.length < 8) {
-          setError("Password must be at least 8 characters");
-          setSubmitState("idle");
-          return;
-        }
-        if (!name.trim()) {
-          setError("Name is required");
-          setSubmitState("idle");
-          return;
-        }
-        if (!orgName.trim()) {
-          setError("Organization name is required");
-          setSubmitState("idle");
-          return;
-        }
-        if (!acceptedTerms) {
-          setError("Please accept the Privacy Policy and Terms & Conditions");
-          setSubmitState("idle");
-          return;
-        }
-      }
-
       const formData = new FormData();
       formData.set("email", email);
       formData.set("password", password);
-      formData.set("flow", mode);
-      if (mode === "signUp") {
-        formData.set("name", name);
-      }
+      // Sign-in only: there is no self sign-up. Logins are created by LayerSync
+      // (Platform onboarding) or by an agency admin, and the server refuses the
+      // "signUp" flow (convex/auth.ts).
+      formData.set("flow", "signIn");
 
       if (process.env.NODE_ENV === "development") {
-        console.log("[LoginPage] Calling signIn with flow:", mode);
+        console.log("[LoginPage] Calling signIn");
       }
 
       await signIn("password", formData);
       markActiveNow();
-
-      if (mode === "signUp") {
-        // Create the org and record acceptance of the legal documents shown at
-        // sign-up atomically: setupOrganization persists both in one mutation
-        // and rejects if acceptance is missing, so the audit record can't be
-        // silently lost and acceptance is enforced server-side.
-        await setupOrganization({
-          orgName: orgName.trim(),
-          acceptedLegal: [
-            { documentType: "privacy", version: LEGAL_VERSIONS.privacy },
-            { documentType: "terms", version: LEGAL_VERSIONS.terms },
-          ],
-        });
-      }
 
       // Record login event in audit trail (best-effort — never block sign-in).
       try {
@@ -159,32 +108,12 @@ export default function LoginPage() {
     } catch (err) {
       console.error("[LoginPage] Auth error:", err);
 
-      let errorMessage: string;
-      if (mode === "signIn") {
-        errorMessage = signInErrorMessage(err, brand.name);
-      } else if (err instanceof Error) {
-        const message = err.message.toLowerCase();
-        if (
-          message.includes("invalid") ||
-          message.includes("password") ||
-          message.includes("credentials")
-        ) {
-          errorMessage = "Invalid email or password";
-        } else if (message.includes("exists") || message.includes("already")) {
-          errorMessage = "An account with this email already exists";
-        } else {
-          errorMessage = "Could not create account. Please try again.";
-        }
-      } else {
-        errorMessage = "Could not create account. Email may already be in use.";
-      }
+      // The server's sign-in error codes become plain words (wrong password,
+      // too many tries, login switched off, server unreachable).
+      const errorMessage = signInErrorMessage(err, brand.name);
 
       setError(errorMessage);
-      if (mode === "signIn") {
-        authToasts.loginFailed(errorMessage);
-      } else {
-        authToasts.signupFailed(errorMessage);
-      }
+      authToasts.loginFailed(errorMessage);
       setSubmitState("idle");
       setShake(true);
     }
@@ -219,52 +148,14 @@ export default function LoginPage() {
         >
           {/* Header */}
           <h1 className="text-display mb-3">
-            {mode === "signIn" ? `Sign in to ${brand.name}` : "Create your account"}
+            {`Sign in to ${brand.name}`}
           </h1>
           <p className="text-[15px] text-text-muted mb-8">
-            {mode === "signIn"
-              ? "One sign-in for every product your agency uses."
-              : "Register your organization and create an admin account."}
+            One sign-in for every product your agency uses.
           </p>
 
           {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-5">
-            <AnimatePresence>
-              {mode === "signUp" && (
-                <motion.div
-                  key="signup-fields-top"
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.25 }}
-                  className="overflow-hidden space-y-5"
-                >
-                  <div className="space-y-1.5">
-                    <RequiredLabel>Organization Name</RequiredLabel>
-                    <Input
-                      type="text"
-                      placeholder="Acme Realty"
-                      value={orgName}
-                      onChange={(e) => setOrgName(e.target.value)}
-                      required
-                      disabled={isDisabled}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <RequiredLabel>Full Name</RequiredLabel>
-                    <Input
-                      type="text"
-                      placeholder="John Doe"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      required
-                      disabled={isDisabled}
-                    />
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
             <div className="space-y-1.5">
               <RequiredLabel>Email</RequiredLabel>
               <Input
@@ -307,94 +198,6 @@ export default function LoginPage() {
             </div>
 
             <AnimatePresence>
-              {mode === "signUp" && (
-                <motion.div
-                  key="signup-confirm-pw"
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.25 }}
-                  className="overflow-hidden"
-                >
-                  <div className="space-y-1.5">
-                    <RequiredLabel>Confirm Password</RequiredLabel>
-                    <div className="relative">
-                      <Input
-                        type={showConfirmPassword ? "text" : "password"}
-                        placeholder="••••••••"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        required
-                        minLength={8}
-                        disabled={isDisabled}
-                        className="pr-10"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowConfirmPassword((v) => !v)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-text-dim hover:text-text-muted transition-colors"
-                        tabIndex={-1}
-                        aria-label={
-                          showConfirmPassword
-                            ? "Hide password"
-                            : "Show password"
-                        }
-                      >
-                        {showConfirmPassword ? (
-                          <EyeOff className="h-4 w-4" />
-                        ) : (
-                          <Eye className="h-4 w-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <AnimatePresence>
-              {mode === "signUp" && (
-                <motion.div
-                  key="signup-terms"
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.25 }}
-                  className="overflow-hidden"
-                >
-                  <label className="flex items-start gap-2.5 text-sm text-text-muted">
-                    <input
-                      type="checkbox"
-                      checked={acceptedTerms}
-                      onChange={(e) => setAcceptedTerms(e.target.checked)}
-                      disabled={isDisabled}
-                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary-ink focus:ring-primary-600"
-                    />
-                    <span>
-                      I have read and agree to the{" "}
-                      <Link
-                        href="/privacy"
-                        target="_blank"
-                        className="font-medium text-primary-ink underline hover:text-primary-ink"
-                      >
-                        Privacy Policy
-                      </Link>{" "}
-                      and{" "}
-                      <Link
-                        href="/terms"
-                        target="_blank"
-                        className="font-medium text-primary-ink underline hover:text-primary-ink"
-                      >
-                        Terms &amp; Conditions
-                      </Link>
-                      .
-                    </span>
-                  </label>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <AnimatePresence>
               {error && (
                 <motion.div
                   initial={{ opacity: 0, height: 0 }}
@@ -432,7 +235,7 @@ export default function LoginPage() {
                     exit={{ opacity: 0, y: -10 }}
                     transition={{ duration: 0.15 }}
                   >
-                    {mode === "signIn" ? "Sign in" : "Create account"}
+                    Sign in
                   </motion.span>
                 )}
                 {submitState === "submitting" && (
@@ -445,9 +248,7 @@ export default function LoginPage() {
                     className="flex items-center"
                   >
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    {mode === "signIn"
-                      ? "Signing in..."
-                      : "Creating account..."}
+                    Signing in...
                   </motion.span>
                 )}
                 {submitState === "success" && (
@@ -467,40 +268,17 @@ export default function LoginPage() {
               </AnimatePresence>
             </motion.button>
 
-            <div className="flex items-center justify-between text-sm">
-              {mode === "signIn" ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode("signUp");
-                      setError(null);
-                    }}
-                    disabled={isDisabled}
-                    className="text-primary-ink font-medium hover:underline disabled:opacity-50"
-                  >
-                    Create an account
-                  </button>
-                  <Link
-                    href="/forgot-password"
-                    className="text-text-muted hover:underline"
-                  >
-                    Forgot password?
-                  </Link>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode("signIn");
-                    setError(null);
-                  }}
-                  disabled={isDisabled}
-                  className="text-primary-ink font-medium hover:underline disabled:opacity-50"
-                >
-                  Already have an account? Sign in
-                </button>
-              )}
+            <div className="flex items-start justify-between gap-4 text-sm">
+              <p className="text-text-muted">
+                New to {brand.name}? Your agency admin or LayerSync sets up
+                your account.
+              </p>
+              <Link
+                href="/forgot-password"
+                className="shrink-0 text-text-muted hover:underline"
+              >
+                Forgot password?
+              </Link>
             </div>
           </form>
         </motion.div>
