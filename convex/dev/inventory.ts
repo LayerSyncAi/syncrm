@@ -101,7 +101,13 @@ export const list = query({
             phaseKey: s.phaseKey ?? null,
             typeKey: s.typeKey ?? null,
             premiumPct: s.premiumPct ?? 0,
-            reservedFor: status === "reserved" ? s.reservedFor ?? null : null,
+            // An agent sees who a stand is held for only when it is their own hold (5.1).
+            reservedFor:
+              status === "reserved" && s.reservedFor
+                ? access.canManage || (s.reservedFor.agentUserId ?? s.reservedFor.byUserId) === access.user._id
+                  ? s.reservedFor
+                  : { name: "Another agent's buyer", until: s.reservedFor.until, byUserId: s.reservedFor.byUserId, agentUserId: s.reservedFor.agentUserId }
+                : null,
             external: isExternal(status) ? s.external ?? null : null,
             agentName: agentId ? userLabel(users.get(agentId)) : "",
             notes: s.notes ?? "",
@@ -230,8 +236,11 @@ export const update = mutation({
       patch.premiumPct = args.premiumPct || undefined;
     }
     // A typed stand still for sale follows its type's price (4.1).
+    // Only when what sets the price changed, so a bulk price change survives
+    // an edit of the notes or number.
     const merged = { ...s, ...patch };
-    const fromType = repricable(s.status) && args.price === undefined ? priceFromType(typeOf(dev, merged.typeKey), merged.sizeSqm, merged.premiumPct ?? 0) : undefined;
+    const pricingChanged = merged.typeKey !== s.typeKey || merged.sizeSqm !== s.sizeSqm || (merged.premiumPct ?? 0) !== (s.premiumPct ?? 0);
+    const fromType = repricable(s.status) && args.price === undefined && pricingChanged ? priceFromType(typeOf(dev, merged.typeKey), merged.sizeSqm, merged.premiumPct ?? 0) : undefined;
     if (fromType !== undefined) patch.price = round2(fromType);
     await ctx.db.patch(s._id, patch);
     if (patch.price !== undefined && patch.price !== s.price) {
@@ -373,7 +382,9 @@ export const sell = mutation({
     if (!access.canManage && status === "reserved" && s.reservedFor && (s.reservedFor.agentUserId ?? s.reservedFor.byUserId) !== access.user._id) {
       throw new ConvexError(`Stand ${s.number} is reserved for another agent's buyer`);
     }
-    if (!access.canManage && (args.price !== undefined || args.schedule)) throw new ConvexError("Only a sales manager can change the price or the payment rows");
+    if (!access.canManage && (args.price !== undefined || args.schedule || args.plan || !args.planId)) {
+      throw new ConvexError("Agents sell on a saved payment plan at the stand's price. Ask a sales manager for other terms.");
+    }
     const agentUserId = await pickAgent(ctx, access, args.agentUserId);
     const dev = await getDevelopment(ctx, access.orgId, s.developmentId);
 
@@ -395,14 +406,21 @@ export const sell = mutation({
     } else if (terms) {
       const o = args.planOptions ?? { start: today, firstDue: today };
       const months = o.months ?? terms.months;
-      if (!access.canManage && ((terms.monthsMin !== undefined && months < terms.monthsMin) || (terms.monthsMax !== undefined && months > terms.monthsMax) || (terms.monthsMin === undefined && terms.monthsMax === undefined && months !== terms.months))) {
-        throw new ConvexError(`${terms.name} is for ${terms.monthsMin ?? terms.months} to ${terms.monthsMax ?? terms.months} months`);
+      const lo = terms.monthsMin ?? terms.months;
+      const hi = terms.monthsMax ?? terms.months;
+      if (!Number.isInteger(months) || months < 0 || months > 360) throw new ConvexError("Months must be a whole number up to 360");
+      if (!access.canManage && (months < lo || months > hi)) {
+        throw new ConvexError(lo === hi ? `${terms.name} is for ${lo} months` : `${terms.name} is for ${lo} to ${hi} months`);
       }
       if (!isValidDate(o.start) || !isValidDate(o.firstDue)) throw new ConvexError("Pick the deposit and first payment dates");
+      checkPlanDates(o.start, o.firstDue, today, access.canManage);
       const g = generateSchedule(price, terms, { start: o.start, firstDue: o.firstDue, months, payInFull: o.payInFull });
       price = g.price;
       rows = g.rows;
     } else if (args.plan) {
+      if (!Number.isInteger(args.plan.count) || args.plan.count < 0 || args.plan.count > 360) throw new ConvexError("Monthly payments must be a whole number up to 360");
+      if (!isValidDate(args.plan.depositDue) || !isValidDate(args.plan.firstDue)) throw new ConvexError("Pick the deposit and first payment dates");
+      checkPlanDates(args.plan.depositDue, args.plan.firstDue, today, access.canManage);
       rows = buildPlan(price, args.plan.deposit, args.plan.depositDue, args.plan.count, args.plan.firstDue).map((r) => ({ ...r, kind: "plan" as const }));
     } else {
       throw new ConvexError("Pick a payment plan");
@@ -430,6 +448,17 @@ export const sell = mutation({
     return saleId;
   },
 });
+
+/**
+ * Sensible plan dates: the first monthly payment on or after the deposit and
+ * within a year of it; an agent's deposit within a month either side of today.
+ */
+function checkPlanDates(start: string, firstDue: string, today: string, canManage: boolean) {
+  const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+  if (firstDue < start) throw new ConvexError("The first monthly payment cannot be before the deposit");
+  if (days(start, firstDue) > 366) throw new ConvexError("The first monthly payment must be within a year of the deposit");
+  if (!canManage && Math.abs(days(today, start)) > 31) throw new ConvexError("The deposit must be due within a month of today");
+}
 
 // ── Other agencies' sales and bulk changes (2.1, 2.2, 4.4) ───────────
 
@@ -589,11 +618,15 @@ export const saveSetup = mutation({
     const inUse = stands.find((st) => (st.typeKey && !typeKeys.has(st.typeKey)) || (st.phaseKey && !phaseKeys.has(st.phaseKey)));
     if (inUse) throw new ConvexError(`Stand ${inUse.number} still uses a phase or type you removed. Change it first.`);
     const standTypes = args.standTypes.map((t) => ({ ...t, name: t.name.trim() }));
+    // Only types whose pricing changed reprice their stands; a bulk price
+    // change on other types is kept.
+    const pricing = (t: StandType | undefined) => JSON.stringify(t ? [t.ratePerSqm ?? null, t.fixedPrice ?? null, t.bands ?? []] : null);
+    const changedTypes = new Set(standTypes.filter((t) => pricing(t) !== pricing((dev.standTypes ?? []).find((o) => o.key === t.key))).map((t) => t.key));
     await ctx.db.patch(dev._id, { phases: args.phases.map((p) => ({ ...p, name: p.name.trim() })), standTypes, updatedAt: Date.now() });
     let repriced = 0;
     const now = Date.now();
     for (const st of stands) {
-      if (!st.typeKey || !repricable(st.status)) continue;
+      if (!st.typeKey || !changedTypes.has(st.typeKey) || !repricable(st.status)) continue;
       const p = priceFromType(
         standTypes.find((t) => t.key === st.typeKey),
         st.sizeSqm,

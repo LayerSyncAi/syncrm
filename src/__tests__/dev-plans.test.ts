@@ -149,3 +149,30 @@ describe("stand types and bulk changes", () => {
     expect(initials("Tendai  Moyo")).toBe("T.M.");
   });
 });
+
+describe("review fixes", () => {
+  it("takes fees as a % of the discounted price when paid in full", () => {
+    const g = generateSchedule(1000, { ...base, priceAdjustPct: 10, cashDiscountPct: 5, fees: [{ label: "Admin", pct: 2 }] }, { ...dates, payInFull: true });
+    expect(g.price).toBe(950);
+    expect(g.totalFees).toBe(19);
+  });
+  it("splits in whole cents without float drift", () => {
+    const g = generateSchedule(8.7, { ...base, months: 2 }, dates);
+    expect(g.rows.map((r) => r.amount)).toEqual([4.35, 4.35]);
+  });
+  it("keeps reducing-balance instalments level to the end", () => {
+    const g = generateSchedule(100000, { ...base, months: 360, interestMethod: "reducing", interestPctPerYear: 12 }, dates);
+    const amounts = g.rows.map((r) => r.amount);
+    expect(Math.max(...amounts) - Math.min(...amounts)).toBeLessThan(1);
+    expect(capitalOf(g.rows)).toBe(100000);
+  });
+  it("earns no commission on late-payment interest, and plan interest only when asked", () => {
+    const rows = [
+      { dueDate: "2027-01-01", amount: 1240, kind: "plan", interest: 240 },
+      { dueDate: "2027-01-02", amount: 50, kind: "interest" },
+      { dueDate: "2027-01-03", amount: 100, kind: "fee" },
+    ];
+    expect(capitalShare(rows, 0, 1390)).toBe(1000);
+    expect(capitalShare(rows, 0, 1390, { includePlanInterest: true })).toBe(1240);
+  });
+});
