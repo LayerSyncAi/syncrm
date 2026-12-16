@@ -279,6 +279,7 @@ export const stayTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_org_status", ["orgId", "status"])
+    .index("by_org_approval", ["orgId", "landlordApproval.status"])
     .index("by_unit", ["unitId"])
     .index("by_lease", ["leaseId"])
     .index("by_stay_property", ["stayPropertyId"]),
