@@ -197,9 +197,9 @@ export default function FinanceDashboardPage() {
               }
             />
             <StatTile
-              label="Unpaid invoices"
+              label="Unpaid agency invoices"
               value={data.unpaidInvoices.total}
-              hint={`${data.unpaidInvoices.count} ${data.unpaidInvoices.count === 1 ? "invoice" : "invoices"}`}
+              hint={`${data.unpaidInvoices.count} ${data.unpaidInvoices.count === 1 ? "invoice" : "invoices"}. Rent is under Tenant arrears.`}
               href="/app/finance/invoices"
             />
             <StatTile label="Tenant arrears" value={data.tenantArrears} tone={data.tenantArrears === "USD 0" ? "default" : "danger"} hint="Rent and charges past due" />

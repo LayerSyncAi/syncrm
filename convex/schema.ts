@@ -646,7 +646,8 @@ export default defineSchema({
     .index("by_org_created", ["orgId", "createdAt"])
     .index("by_to", ["to"])
     .index("by_kind", ["kind"])
-    .index("by_status", ["status"]),
+    .index("by_status", ["status"])
+    .index("by_related", ["relatedType", "relatedId"]),
   contacts: defineTable({
     name: v.string(),
     // SyncFinance: this landlord's default management commission %, applied

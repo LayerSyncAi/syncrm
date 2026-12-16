@@ -147,6 +147,10 @@ export function invoiceEmail(a: {
   agency: Agency;
   to: string;
   tenantName: string;
+  /** Invoice number; older charges raised before numbering have none. */
+  invoiceNumber?: string;
+  /** Day the invoice was raised, already formatted. */
+  issued?: string;
   period: string;
   dueDate: string;
   amount: string;
@@ -154,21 +158,26 @@ export function invoiceEmail(a: {
   balance: string;
   chargeId: string;
 }): StayEmail {
-  const subject = `Rent for ${a.period} due ${a.dueDate}`;
+  const subject = a.invoiceNumber
+    ? `Invoice ${a.invoiceNumber}: rent for ${a.period} due ${a.dueDate}`
+    : `Rent for ${a.period} due ${a.dueDate}`;
   const items: Array<[string, string]> = [
+    ...(a.invoiceNumber ? ([["Invoice number", a.invoiceNumber]] as Array<[string, string]>) : []),
+    ...(a.issued ? ([["Issued", a.issued]] as Array<[string, string]>) : []),
     ["Rent for", a.period],
     ["Amount", a.amount],
     ["Due date", a.dueDate],
     ["Property", a.property],
     ["Total balance", a.balance],
   ];
+  const quote = a.invoiceNumber ? `the invoice number ${escapeHtml(a.invoiceNumber)}` : "your name and unit";
   const html = shell(
     a.agency,
     `${a.amount} due on ${a.dueDate}.`,
     p(`Dear ${escapeHtml(a.tenantName)},`) + p(`This is your rent invoice.`) + rows(items) +
-      p(`Please pay by the due date and quote your name and unit as the reference.`)
+      p(`Please pay by the due date and quote ${quote} as the reference.`)
   );
-  const text = `Dear ${a.tenantName},\n\nThis is your rent invoice.\n\n${items.map(([k, v2]) => `${k}: ${v2}`).join("\n")}\n\n${a.agency.name}`;
+  const text = `Dear ${a.tenantName},\n\nThis is your rent invoice.\n\n${items.map(([k, v2]) => `${k}: ${v2}`).join("\n")}\n\nPlease pay by the due date and quote ${a.invoiceNumber ? `the invoice number ${a.invoiceNumber}` : "your name and unit"} as the reference.\n\n${a.agency.name}`;
   return { to: a.to, subject, html, text, kind: "stay_rent_invoice", relatedType: "stayCharge", relatedId: a.chargeId };
 }
 

@@ -11,7 +11,9 @@ import { MutationCtx, QueryCtx } from "../_generated/server";
 import { PortalAccess, requirePortal } from "./access";
 import { insertMaintenanceRequest, shapeMaintenanceRequest } from "../stay/maintenance";
 import { inspectionDetail } from "../stay/inspections";
-import { chainAccount, leaseChain, todayForOrg } from "../stay/shared";
+import { chainAccount, chargesForLeases, leaseChain, todayForOrg } from "../stay/shared";
+import { invoiceData } from "../stay/invoices";
+import { invoiceLabel } from "../stay/ledger";
 import { receiptData } from "../stay/payments";
 
 async function myLeases(ctx: QueryCtx | MutationCtx, access: PortalAccess) {
@@ -131,6 +133,43 @@ export const statement = query({
       balance: l.balance,
     }));
     return { currency: acc.currency, lines, receipts };
+  },
+});
+
+/** The tenant's invoices on this lease and the leases it renewed, newest first. */
+export const invoices = query({
+  args: { leaseId: v.id("stayLeases") },
+  handler: async (ctx, args) => {
+    const access = await requirePortal(ctx, "tenant");
+    const lease = await getMyLease(ctx, access, args.leaseId);
+    const chain = await leaseChain(ctx, lease);
+    const charges = await chargesForLeases(ctx, chain.map((l) => l._id));
+    return charges
+      .filter((c) => c.status !== "cancelled")
+      .sort((a, b) => (a.dueDate < b.dueDate ? 1 : -1))
+      .map((c) => ({
+        _id: c._id,
+        number: invoiceLabel(c),
+        description: c.description,
+        dueDate: c.dueDate,
+        amount: c.amount,
+        currency: c.currency,
+        status: c.status,
+      }));
+  },
+});
+
+/** One of the tenant's invoices, to view or download. */
+export const invoice = query({
+  args: { chargeId: v.id("stayCharges") },
+  handler: async (ctx, args) => {
+    const access = await requirePortal(ctx, "tenant");
+    const charge = await ctx.db.get(args.chargeId);
+    if (!charge || charge.orgId !== access.orgId || charge.tenantContactId !== access.contactId) {
+      throw new ConvexError("Invoice not found");
+    }
+    const lease = await getMyLease(ctx, access, charge.leaseId);
+    return await invoiceData(ctx, charge, lease, access.org);
   },
 });
 

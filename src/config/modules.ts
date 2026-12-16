@@ -122,6 +122,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { label: "Properties", href: "/app/stay/properties", icon: Building2 },
       { label: "Tenants", href: "/app/stay/tenants", icon: UsersRound },
       { label: "Leases", href: "/app/stay/leases", icon: FileSignature },
+      { label: "Upcoming invoices", href: "/app/stay/invoices", icon: CalendarClock },
       { label: "Payments", href: "/app/stay/payments", icon: Receipt },
       { label: "Arrears", href: "/app/stay/arrears", icon: TriangleAlert },
       { label: "Deposits", href: "/app/stay/deposits", icon: Wallet },

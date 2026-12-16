@@ -138,6 +138,9 @@ export const stayTables = {
       v.literal("cancelled")
     ),
     invoiceEmailedAt: v.optional(v.number()),
+    // Sequential rent invoice number (staySettings.invoicePrefix), given when
+    // the charge is raised. Older charges get one from the backfill.
+    invoiceNumber: v.optional(v.string()),
     // Reminder intervals already sent, by days-overdue (3, 7, 14).
     remindersSent: v.optional(v.array(v.number())),
     // Parts of amountPaid that came from lease credit and from the deposit,
@@ -351,6 +354,9 @@ export const stayTables = {
     expiryAlertDays: v.array(v.number()),
     receiptPrefix: v.string(),
     nextReceiptSeq: v.number(),
+    // Rent invoice numbers, like receipts. Absent = DEFAULT_INVOICE_PREFIX, 1.
+    invoicePrefix: v.optional(v.string()),
+    nextInvoiceSeq: v.optional(v.number()),
     // IANA zone for "today" in the daily job. Absent = Africa/Harare.
     timezone: v.optional(v.string()),
     updatedAt: v.number(),

@@ -22,6 +22,7 @@ import { animatedToast } from "@/components/ui/animated-toaster";
 import { getErrorMessage } from "@/lib/errors";
 import { FormError, StatTile, StayPageHeader } from "@/components/stay/page-header";
 import { useFinancePdf } from "@/components/finance/use-pdf";
+import { RentInvoiceModal } from "@/components/stay/invoices/rent-invoice";
 import {
   CURRENCY_OPTIONS,
   INVOICE_STATUS_LABELS,
@@ -85,6 +86,7 @@ export default function FinanceInvoicesPage() {
   const [creating, setCreating] = React.useState(false);
   const [paying, setPaying] = React.useState<Row | null>(null);
   const [cancelling, setCancelling] = React.useState<Row | null>(null);
+  const [viewingRent, setViewingRent] = React.useState<Id<"stayCharges"> | null>(null);
 
   const shown = React.useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -175,7 +177,10 @@ export default function FinanceInvoicesPage() {
 
   const actions = (r: Row) =>
     r.source === "stay" ? (
-      <div className="flex justify-end">
+      <div className="flex items-center justify-end gap-1.5">
+        {iconButton(`View, download or resend ${r.number}`, <FileText className="h-4 w-4" />, () =>
+          setViewingRent(r._id as Id<"stayCharges">)
+        )}
         <Link href="/app/stay/arrears" className="inline-flex items-center gap-1 text-sm text-primary-ink hover:underline">
           Open in SyncStay
           <ExternalLink className="h-3.5 w-3.5" />
@@ -328,6 +333,8 @@ export default function FinanceInvoicesPage() {
           }}
         />
       )}
+
+      <RentInvoiceModal chargeId={viewingRent} mode="staff" onClose={() => setViewingRent(null)} />
 
       {cancelling && (
         <CancelModal

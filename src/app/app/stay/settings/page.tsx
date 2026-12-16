@@ -21,6 +21,7 @@ type Form = {
   reminderDays: string;
   expiryAlertDays: string;
   receiptPrefix: string;
+  invoicePrefix: string;
   timezone: string;
 };
 
@@ -44,6 +45,7 @@ export default function StaySettingsPage() {
         reminderDays: settings.reminderDays.join(", "),
         expiryAlertDays: settings.expiryAlertDays.join(", "),
         receiptPrefix: settings.receiptPrefix,
+        invoicePrefix: settings.invoicePrefix,
         timezone: settings.timezone,
       });
     }
@@ -69,6 +71,7 @@ export default function StaySettingsPage() {
         reminderDays,
         expiryAlertDays,
         receiptPrefix: form.receiptPrefix,
+        invoicePrefix: form.invoicePrefix,
         timezone: form.timezone,
       });
       animatedToast.success("Settings saved");
@@ -131,13 +134,21 @@ export default function StaySettingsPage() {
         </div>
       </Section>
 
-      <Section title="Receipts and time">
+      <Section title="Receipts, invoices and time">
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label>Receipt prefix</Label>
             <Input value={form.receiptPrefix} maxLength={12} disabled={!canEdit} onChange={(e) => set({ receiptPrefix: e.target.value })} placeholder="RC-" />
             <p className="text-xs text-text-muted">
               Next receipt number: <span className="font-medium text-text">{formatReceiptNumber(form.receiptPrefix.trim(), settings.nextReceiptSeq)}</span>
+            </p>
+          </div>
+          <div className="space-y-2">
+            <Label>Invoice prefix</Label>
+            <Input value={form.invoicePrefix} maxLength={12} disabled={!canEdit} onChange={(e) => set({ invoicePrefix: e.target.value })} placeholder="RI-" />
+            <p className="text-xs text-text-muted">
+              Next rent invoice number: <span className="font-medium text-text">{formatReceiptNumber(form.invoicePrefix.trim(), settings.nextInvoiceSeq)}</span>.
+              Tenants quote it when they pay.
             </p>
           </div>
           <div className="space-y-2">

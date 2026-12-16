@@ -107,6 +107,49 @@ export function invoiceDocument(inv: {
   };
 }
 
+/** A SyncStay rent (or other lease charge) invoice, as emailed to the tenant. */
+export function rentInvoiceDocument(inv: {
+  agency: Agency;
+  number: string;
+  issuedOn: string;
+  dueDate: string;
+  period: string | null;
+  description: string;
+  currency: string;
+  amount: number;
+  paid: number;
+  outstanding: number;
+  status: string;
+  tenantName: string;
+  tenantEmail?: string | null;
+  propertyName: string;
+  propertyAddress?: string;
+  unitLabel: string;
+}): FinanceDocument {
+  const c = inv.currency;
+  return {
+    agency: inv.agency,
+    title: "Invoice",
+    number: inv.number,
+    date: dateLabel(inv.issuedOn),
+    party: { label: "Bill to", name: inv.tenantName, lines: inv.tenantEmail ? [inv.tenantEmail] : [] },
+    facts: [
+      ["Due date", dateLabel(inv.dueDate)],
+      ["Property", `${inv.propertyName}, ${inv.unitLabel}`],
+      ...(inv.propertyAddress ? ([["Address", inv.propertyAddress]] as Array<[string, string]>) : []),
+      ...(inv.period ? ([["Rent for", inv.period]] as Array<[string, string]>) : []),
+    ],
+    tables: [{ head: ["Description", "Amount"], body: [[inv.description, m(inv.amount, c)]], alignRight: [1] }],
+    totals: [
+      ["Total", m(inv.amount, c)],
+      ...(inv.paid > 0 ? ([["Paid", m(inv.paid, c)], ["Still to pay", m(inv.outstanding, c)]] as Array<[string, string]>) : []),
+    ],
+    notes: [`Please quote ${inv.number} as the reference when you pay.`],
+    stamp: inv.status === "cancelled" ? "CANCELLED" : inv.status === "paid" ? "PAID" : undefined,
+    fileName: `Invoice_${inv.number}_${inv.tenantName}`,
+  };
+}
+
 export function remittanceDocument(r: {
   agency: Agency;
   number: string;

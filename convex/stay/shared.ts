@@ -11,6 +11,7 @@ import { StayAccess, canSeeStayProperty } from "./access";
 import {
   DEFAULT_EXPIRY_ALERT_DAYS,
   DEFAULT_INVOICE_LEAD_DAYS,
+  DEFAULT_INVOICE_PREFIX,
   DEFAULT_RECEIPT_PREFIX,
   DEFAULT_REMINDER_DAYS,
   DEFAULT_TIMEZONE,
@@ -35,6 +36,8 @@ export type StaySettingsView = {
   expiryAlertDays: number[];
   receiptPrefix: string;
   nextReceiptSeq: number;
+  invoicePrefix: string;
+  nextInvoiceSeq: number;
   timezone: string;
 };
 
@@ -49,6 +52,8 @@ export async function getSettings(ctx: Ctx, orgId: Id<"organizations">): Promise
     expiryAlertDays: row?.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS,
     receiptPrefix: row?.receiptPrefix ?? DEFAULT_RECEIPT_PREFIX,
     nextReceiptSeq: row?.nextReceiptSeq ?? 1,
+    invoicePrefix: row?.invoicePrefix ?? DEFAULT_INVOICE_PREFIX,
+    nextInvoiceSeq: row?.nextInvoiceSeq ?? 1,
     timezone: row?.timezone ?? DEFAULT_TIMEZONE,
   };
 }
@@ -81,6 +86,14 @@ export async function allocateReceiptNumber(ctx: MutationCtx, orgId: Id<"organiz
   const seq = settings.nextReceiptSeq;
   await ctx.db.patch(settings._id, { nextReceiptSeq: seq + 1, updatedAt: Date.now() });
   return formatReceiptNumber(settings.receiptPrefix, seq);
+}
+
+/** Next rent invoice number for the agency, allocated like receipt numbers. */
+export async function allocateInvoiceNumber(ctx: MutationCtx, orgId: Id<"organizations">): Promise<string> {
+  const settings = await ensureSettings(ctx, orgId);
+  const seq = settings.nextInvoiceSeq ?? 1;
+  await ctx.db.patch(settings._id, { nextInvoiceSeq: seq + 1, updatedAt: Date.now() });
+  return formatReceiptNumber(settings.invoicePrefix ?? DEFAULT_INVOICE_PREFIX, seq);
 }
 
 export async function todayForOrg(ctx: Ctx, orgId: Id<"organizations">): Promise<string> {

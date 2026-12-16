@@ -150,6 +150,8 @@ export const get = query({
           dueDate: c.dueDate,
           status: c.status,
           cancelReason: c.cancelReason ?? null,
+          invoiceNumber: c.invoiceNumber ?? null,
+          emailedAt: c.invoiceEmailedAt ?? null,
         })),
       payments: acc.payments
         .sort((a, b) => (a.paidOn < b.paidOn ? 1 : a.paidOn > b.paidOn ? -1 : b.createdAt - a.createdAt))
