@@ -16,6 +16,7 @@ import { AuthLayout, RequiredLabel } from "@/components/auth/auth-layout";
 import { brand } from "@/config/brand";
 import { LEGAL_VERSIONS } from "@/lib/legal";
 import { markActiveNow } from "@/hooks/useIdleSignOut";
+import { signInErrorMessage } from "@/lib/signInErrorMessage";
 
 type AuthMode = "signIn" | "signUp";
 type SubmitState = "idle" | "submitting" | "success";
@@ -159,7 +160,9 @@ export default function LoginPage() {
       console.error("[LoginPage] Auth error:", err);
 
       let errorMessage: string;
-      if (err instanceof Error) {
+      if (mode === "signIn") {
+        errorMessage = signInErrorMessage(err, brand.name);
+      } else if (err instanceof Error) {
         const message = err.message.toLowerCase();
         if (
           message.includes("invalid") ||
@@ -169,13 +172,9 @@ export default function LoginPage() {
           errorMessage = "Invalid email or password";
         } else if (message.includes("exists") || message.includes("already")) {
           errorMessage = "An account with this email already exists";
-        } else if (mode === "signIn") {
-          errorMessage = "Invalid email or password";
         } else {
           errorMessage = "Could not create account. Please try again.";
         }
-      } else if (mode === "signIn") {
-        errorMessage = "Invalid email or password";
       } else {
         errorMessage = "Could not create account. Email may already be in use.";
       }

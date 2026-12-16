@@ -52,6 +52,18 @@ export const getAccountStatus = query({
   },
 });
 
+/**
+ * Used by the password provider (convex/auth.ts) after the password has been
+ * checked, so a switched-off login is told so instead of being signed in.
+ */
+export const isActiveForSignIn = internalQuery({
+  args: { userId: v.id("users") },
+  handler: async (ctx, args): Promise<boolean> => {
+    const user = await ctx.db.get(args.userId);
+    return !!user && user.isActive;
+  },
+});
+
 // Debug query to understand auth state - helps diagnose user lookup issues
 export const debugAuthState = query({
   handler: async (ctx) => {
