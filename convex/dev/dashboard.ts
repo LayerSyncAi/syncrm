@@ -26,7 +26,7 @@ export const summary = query({
       ctx.db.query("devStands").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect(),
       ctx.db.query("finStands").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect(),
     ]);
-    const counts = { available: 0, reserved: 0, sold: 0 };
+    const counts = { available: 0, reserved: 0, sold: 0, sold_other: 0, held_other: 0, withheld: 0 };
     for (const s of stands) counts[effectiveStatus(s, today)]++;
     const contracted: Totals = {};
     const collected: Totals = {};

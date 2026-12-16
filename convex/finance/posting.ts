@@ -10,6 +10,7 @@
  *  - bringInStayPayments posts Stay receipts recorded before Finance went
  *    live, so an agency can migrate without retyping.
  */
+import { capitalShare } from "../dev/planLib";
 import { ConvexError, v } from "convex/values";
 import { mutation, query, MutationCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
@@ -346,7 +347,9 @@ export async function postStandReceipt(
   dev: Doc<"finDevelopments">,
   args: { date: string; amount: number; method: Doc<"finTransactions">["method"] & string; accountId?: Id<"finAccounts">; reference?: string; number: string },
   // A cancelled sale earns no commission (used when bringing in old payments).
-  opts: { noFee?: boolean } = {}
+  // paidBefore: what was paid on the sale before this payment, when it is not
+  // the sale's current paid-to-date (bringing in old payments).
+  opts: { noFee?: boolean; paidBefore?: number } = {}
 ): Promise<{ txId: Id<"finTransactions">; account: Doc<"finAccounts"> }> {
   const inTrust = dev.moneyHeldBy === "agency_trust";
   const account = args.accountId
@@ -356,7 +359,10 @@ export async function postStandReceipt(
   const lines: NewLine[] = [{ currency: s.currency, amount: args.amount, accountId: account._id }];
   if (inTrust) lines.push({ currency: s.currency, amount: args.amount, ledger: "developer", key: dev._id });
   else lines.push({ currency: s.currency, amount: args.amount, ledger: "agency", categoryId: await categoryByKey(ctx, actor.orgId, "stand_sales") });
-  const fee = inTrust && dev.commissionTiming === "each_payment" && !opts.noFee ? feeOn(args.amount, dev.commissionPct) : 0;
+  // Commission is on the stand price only: plan interest and fees earn none
+  // unless the plan says so (Sync Dev 1.3).
+  const base = capitalShare(s.schedule, opts.paidBefore ?? s.paidToDate, args.amount, { includePlanInterest: !!s.plan?.commissionOnInterest });
+  const fee = inTrust && dev.commissionTiming === "each_payment" && !opts.noFee ? feeOn(base, dev.commissionPct) : 0;
   const txId = await postTransaction(
     ctx,
     actor,
@@ -373,7 +379,7 @@ export async function postStandReceipt(
       developmentId: dev._id,
       fee:
         fee > 0
-          ? { ledger: "developer", key: dev._id, currency: s.currency, accountId: account._id, base: args.amount, pct: dev.commissionPct, amount: fee, categoryKey: "stand_commission" }
+          ? { ledger: "developer", key: dev._id, currency: s.currency, accountId: account._id, base, pct: dev.commissionPct, amount: fee, categoryKey: "stand_commission" }
           : undefined,
     },
     lines
@@ -457,7 +463,14 @@ export const bringInDevPayments = mutation({
     let posted = 0;
     let remaining = 0;
     const errors: string[] = [];
-    for (const p of pays.sort((a, b) => (a.date < b.date ? -1 : 1))) {
+    // What each sale had been paid before each payment, oldest first, so
+    // commission is worked out on the instalments that payment actually paid.
+    const order = (a: { date: string; number: string }, b: { date: string; number: string }) =>
+      a.date < b.date ? -1 : a.date > b.date ? 1 : a.number.localeCompare(b.number, undefined, { numeric: true });
+    const paidSoFar = new Map<string, number>();
+    for (const p of pays.sort(order)) {
+      const before = paidSoFar.get(p.standId);
+      if (p.kind === "receipt" && !p.reversedAt) paidSoFar.set(p.standId, (before ?? 0) + p.amount);
       if (p.finTxId || p.reversedAt) continue;
       if (posted + errors.length >= 150) {
         remaining++;
@@ -470,7 +483,7 @@ export const bringInDevPayments = mutation({
         const args = { date: p.date, amount: p.amount, method: p.method, reference: p.reference, number: p.number };
         const txId =
           p.kind === "receipt"
-            ? (await postStandReceipt(ctx, access, s, dev, args, { noFee: s.status === "cancelled" })).txId
+            ? (await postStandReceipt(ctx, access, s, dev, args, { noFee: s.status === "cancelled", paidBefore: s.openingPaid + (before ?? 0) })).txId
             : await postStandRefund(ctx, access, s, dev, args);
         await ctx.db.patch(p._id, { finTxId: txId });
         posted++;

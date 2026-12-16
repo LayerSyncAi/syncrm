@@ -48,8 +48,8 @@ export function InstalmentsView({
   const router = useRouter();
   const summary = useQuery(api.dev.dashboard.summary);
   const role = summary?.role;
-  const { hub, today, accountsFor, loading } = useSalesFinance(role?.financeOn);
-  const devs = useQuery(api.dev.sales.listDevelopments);
+  const { hub, today, accountsFor, loading, canOpenDev } = useSalesFinance(role?.financeOn);
+  const devs = useQuery(api.dev.sales.listDevelopments, {});
   const stands = useQuery(api.dev.sales.listStands, {});
   const isDev = module === "dev";
   const people = isDev ? "Buyers" : "Clients";
@@ -88,13 +88,32 @@ export function InstalmentsView({
         (!devFilter || s.developmentId === devFilter) &&
         (!overdueOnly || s.overdue > 0) &&
         (showCancelled || s.status !== "cancelled") &&
-        (!q || `${s.buyerName} ${s.standNumber} ${s.development} ${s.buyerPhone}`.toLowerCase().includes(q))
+        (!q || `${s.buyerName} ${s.standNumber} ${s.development} ${s.buyerPhone} ${s.agentName} ${s.planName}`.toLowerCase().includes(q))
     );
   }, [stands, devFilter, overdueOnly, showCancelled, search]);
 
   if (summary === undefined || loading) return <ListSkeleton />;
   const canManage = summary.role.canManage;
   const financeOn = summary.role.financeOn;
+  // One home for developments (5.3): with SyncDev on, they are added there.
+  const devHome = !isDev && summary.role.devOn;
+  const addDevelopment = devHome ? (
+    canOpenDev ? (
+      <Link href="/app/dev/developments">
+        <Button variant="secondary" className="h-9 gap-2">
+          <Building2 className="h-4 w-4" />
+          Developments in SyncDev
+        </Button>
+      </Link>
+    ) : null
+  ) : (
+    canManage && (
+      <Button variant="secondary" className="h-9 gap-2" onClick={() => setDevModal("new")}>
+        <Plus className="h-4 w-4" />
+        Add development
+      </Button>
+    )
+  );
   const interestDevs = (devs ?? []).filter((d) => (d.interestPctPerMonth ?? 0) > 0);
   // The column only earns its space once someone has been charged interest.
   const anyInterest = (shown ?? []).some((s) => s.interest > 0);
@@ -202,14 +221,7 @@ export function InstalmentsView({
       {!isDev && (
         <Section
           title="Developments"
-          actions={
-            canManage && (
-              <Button variant="secondary" className="h-9 gap-2" onClick={() => setDevModal("new")}>
-                <Plus className="h-4 w-4" />
-                Add development
-              </Button>
-            )
-          }
+          actions={addDevelopment}
         >
           {devs === undefined ? (
             <ListSkeleton rows={2} />
@@ -217,8 +229,22 @@ export function InstalmentsView({
             <EmptyState
               icon={Building2}
               title="No developments yet"
-              description="Add the development first. It sets the currency, who holds the money and the commission."
-              action={canManage ? <Button onClick={() => setDevModal("new")}>Add development</Button> : undefined}
+              description={
+                devHome
+                  ? "Developments are added in SyncDev. They set the currency, who holds the money and the commission."
+                  : "Add the development first. It sets the currency, who holds the money and the commission."
+              }
+              action={
+                devHome ? (
+                  canOpenDev ? (
+                    <Link href="/app/dev/developments">
+                      <Button>Go to SyncDev developments</Button>
+                    </Link>
+                  ) : undefined
+                ) : canManage ? (
+                  <Button onClick={() => setDevModal("new")}>Add development</Button>
+                ) : undefined
+              }
             />
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
@@ -316,6 +342,7 @@ export function InstalmentsView({
                   <tr>
                     <TableHead>Buyer</TableHead>
                     <TableHead>Stand</TableHead>
+                    <TableHead>Agent</TableHead>
                     <TableHead className="text-right">Price</TableHead>
                     <TableHead className="text-right">Paid</TableHead>
                     <TableHead className="text-right">Balance</TableHead>
@@ -338,6 +365,10 @@ export function InstalmentsView({
                       <TableCell>
                         <div>{s.standNumber}</div>
                         <div className="text-xs text-text-muted">{s.development}</div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="whitespace-nowrap">{s.agentName || "-"}</div>
+                        {s.planName && <div className="text-xs text-text-muted">{s.planName}</div>}
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">{money(s.price, s.currency)}</TableCell>
                       <TableCell className="text-right whitespace-nowrap">{money(s.paidToDate, s.currency)}</TableCell>
@@ -373,6 +404,9 @@ export function InstalmentsView({
                       <p className="text-xs text-text-muted">
                         Stand {s.standNumber}, {s.development}
                       </p>
+                      {(s.agentName || s.planName) && (
+                        <p className="text-xs text-text-muted">{[s.agentName && `Agent ${s.agentName}`, s.planName].filter(Boolean).join(" · ")}</p>
+                      )}
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="font-semibold">{money(s.balance, s.currency)}</p>
