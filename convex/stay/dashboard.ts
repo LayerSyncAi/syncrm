@@ -82,12 +82,18 @@ async function figures(ctx: QueryCtx, access: StayAccess) {
     .sort((a, b) => (a.endDate < b.endDate ? -1 : 1));
 
   let openMaintenance = 0;
-  for (const status of ["new", "in_progress"] as const) {
-    const rows = await ctx.db
-      .query("stayMaintenance")
-      .withIndex("by_org_status", (q) => q.eq("orgId", access.orgId).eq("status", status))
-      .collect();
-    openMaintenance += rows.filter((m) => access.seesAll || spIds.has(m.stayPropertyId)).length;
+  // Repairs over a landlord's threshold still waiting for their approval,
+  // including jobs already marked done (their cost is held back until then).
+  let pendingApprovals = 0;
+  for (const status of ["new", "in_progress", "done"] as const) {
+    const rows = (
+      await ctx.db
+        .query("stayMaintenance")
+        .withIndex("by_org_status", (q) => q.eq("orgId", access.orgId).eq("status", status))
+        .collect()
+    ).filter((m) => access.seesAll || spIds.has(m.stayPropertyId));
+    if (status !== "done") openMaintenance += rows.length;
+    pendingApprovals += rows.filter((m) => m.landlordApproval?.status === "pending").length;
   }
 
   return {
@@ -103,6 +109,7 @@ async function figures(ctx: QueryCtx, access: StayAccess) {
     occupancyPct: units ? Math.round(((occupied + notice) / units) * 100) : 0,
     expiring,
     openMaintenance,
+    pendingApprovals,
     inspectionsDue,
     propertyCount: sps.length,
   };
@@ -133,6 +140,7 @@ export const summary = query({
         ...label(l),
       })),
       openMaintenance: f.openMaintenance,
+      pendingApprovals: f.pendingApprovals,
       inspectionsDue: f.inspectionsDue,
       propertyCount: f.propertyCount,
       isDirector: access.isDirector,

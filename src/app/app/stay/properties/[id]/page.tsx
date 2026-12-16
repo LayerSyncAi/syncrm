@@ -248,7 +248,13 @@ export default function StayPropertyPage({ params }: { params: Promise<{ id: str
                 </div>
                 <div className="shrink-0 text-right">
                   <p>{money(e.amount, e.currency)}</p>
-                  {e.rechargeToLandlord ? (
+                  {e.rechargeToLandlord && e.landlordHold === "pending" ? (
+                    <Badge variant="warning" className="mt-1 px-2 py-0.5">
+                      Waiting for landlord approval
+                    </Badge>
+                  ) : e.rechargeToLandlord && e.landlordHold === "declined" ? (
+                    <span className="text-xs text-text-muted">Declined by landlord, not charged</span>
+                  ) : e.rechargeToLandlord ? (
                     <Badge variant="info" className="mt-1 px-2 py-0.5">
                       On landlord statement
                     </Badge>

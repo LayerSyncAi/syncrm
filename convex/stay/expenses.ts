@@ -8,6 +8,7 @@ import { mutation, query } from "../_generated/server";
 import { getVisibleStayProperty, requireLeaseEditor, requireStay } from "./access";
 import { isValidDate, round2 } from "./ledger";
 import { nameMaps, stayAudit, visibleStayProperties } from "./shared";
+import { repairHolds } from "./repairApproval";
 
 export const create = mutation({
   args: {
@@ -69,6 +70,7 @@ export const list = query({
         .query("stayExpenses")
         .withIndex("by_stay_property", (q) => q.eq("stayPropertyId", sp._id))
         .collect();
+      const holds = await repairHolds(ctx, list);
       for (const e of list) {
         if (e.date < args.from || e.date > args.to) continue;
         rows.push({
@@ -81,6 +83,7 @@ export const list = query({
           supplier: e.supplier ?? "",
           rechargeToLandlord: e.rechargeToLandlord,
           fromMaintenance: !!e.maintenanceId,
+          landlordHold: e.maintenanceId ? (holds.get(e.maintenanceId) ?? null) : null,
         });
       }
     }

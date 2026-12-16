@@ -157,7 +157,8 @@ export const financeTables = {
     .index("by_deal_commission", ["dealCommissionId"])
     .index("by_stand", ["standId"])
     .index("by_import", ["importId"])
-    .index("by_contact", ["contactId"]),
+    .index("by_contact", ["contactId"])
+    .index("by_stay_expense", ["stayExpenseId"]),
 
   // Postings. Exactly one of accountId or ledger is set.
   finLines: defineTable({
@@ -266,6 +267,37 @@ export const financeTables = {
     .index("by_org", ["orgId"])
     .index("by_org_status", ["orgId", "status"])
     .index("by_org_ledger_key", ["orgId", "ledger", "key"]),
+
+  // A supplier paid from trust for a landlord (repairs, rates, levies), when
+  // someone other than a one-approver director records it. It waits here for
+  // a director, the same way payouts do, and posts when approved.
+  finSupplierPayments: defineTable({
+    orgId: v.id("organizations"),
+    number: v.string(),
+    status: v.union(v.literal("prepared"), v.literal("paid"), v.literal("cancelled")),
+    date: v.string(),
+    accountId: v.id("finAccounts"),
+    currency: finCurrency,
+    amount: v.number(),
+    method: finMethod,
+    reference: v.optional(v.string()),
+    description: v.string(),
+    supplier: v.optional(v.string()),
+    stayPropertyId: v.id("stayProperties"),
+    // The SyncStay expense this pays, e.g. a repair's cost. Without it a new
+    // expense is written to SyncStay when the payment is approved.
+    stayExpenseId: v.optional(v.id("stayExpenses")),
+    attachmentId: v.optional(v.id("_storage")),
+    preparedByUserId: v.id("users"),
+    preparedAt: v.number(),
+    approvedByUserId: v.optional(v.id("users")),
+    paidAt: v.optional(v.number()),
+    txId: v.optional(v.id("finTransactions")),
+    cancelReason: v.optional(v.string()),
+  })
+    .index("by_org", ["orgId"])
+    .index("by_org_status", ["orgId", "status"])
+    .index("by_stay_expense", ["stayExpenseId"]),
 
   // Monthly trust reconciliation (FN-25): system balance against the bank.
   finReconciliations: defineTable({

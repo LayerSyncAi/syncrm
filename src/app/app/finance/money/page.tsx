@@ -244,6 +244,8 @@ function FinanceMoney() {
         }
       />
 
+      <SupplierPaymentsWaiting />
+
       <div className="inline-flex rounded-[10px] border border-border-strong p-0.5" role="tablist">
         {(
           [
@@ -671,12 +673,18 @@ function MoneyOutModal({ open, onClose, fin, accounts }: { open: boolean; onClos
   const [supplier, setSupplier] = React.useState("");
   const [categoryId, setCategoryId] = React.useState("");
   const [propertyId, setPropertyId] = React.useState("");
+  const [repairExpenseId, setRepairExpenseId] = React.useState("");
   const [slip, setSlip] = React.useState<{ storageId: string; url: string } | null>(null);
   const [uploading, setUploading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
 
   const properties = useQuery(api.finance.trust.properties, open && purpose === "landlord_expense" ? {} : "skip");
+  const repairs = useQuery(
+    api.finance.supplierPayments.openRepairs,
+    open && purpose === "landlord_expense" && propertyId ? { stayPropertyId: propertyId as Id<"stayProperties"> } : "skip"
+  );
+  const repair = repairs?.find((r) => r._id === repairExpenseId);
 
   React.useEffect(() => {
     if (!open) return;
@@ -690,6 +698,7 @@ function MoneyOutModal({ open, onClose, fin, accounts }: { open: boolean; onClos
     setSupplier("");
     setCategoryId("");
     setPropertyId("");
+    setRepairExpenseId("");
     setSlip(null);
     setError(null);
   }, [open, fin.today]);
@@ -718,6 +727,8 @@ function MoneyOutModal({ open, onClose, fin, accounts }: { open: boolean; onClos
     if (!description.trim()) return setError("Describe the payment.");
     if (purpose === "expense" && !categoryId) return setError("Pick an expense category.");
     if (purpose === "landlord_expense" && !propertyId) return setError("Pick the property.");
+    if (repair?.hold === "pending") return setError("This repair is waiting for the landlord's approval, so it can't be paid yet.");
+    if (repair?.hold === "declined") return setError("The landlord declined this repair, so it can't be paid from their trust money.");
     setBusy(true);
     setError(null);
     try {
@@ -732,9 +743,16 @@ function MoneyOutModal({ open, onClose, fin, accounts }: { open: boolean; onClos
         supplier: supplier.trim() || undefined,
         categoryId: purpose === "expense" ? (categoryId as Id<"finCategories">) : undefined,
         stayPropertyId: purpose === "landlord_expense" ? (propertyId as Id<"stayProperties">) : undefined,
+        stayExpenseId: purpose === "landlord_expense" && repairExpenseId ? (repairExpenseId as Id<"stayExpenses">) : undefined,
         attachmentId: slip ? (slip.storageId as Id<"_storage">) : undefined,
       });
-      animatedToast.success("Money out recorded", { description: `Voucher ${res.number}, ${money(n, account.currency)}` });
+      if (res.prepared) {
+        animatedToast.success("Sent for a director's approval", {
+          description: `Voucher ${res.number}, ${money(n, account.currency)}. It is paid once a director approves it.`,
+        });
+      } else {
+        animatedToast.success("Money out recorded", { description: `Voucher ${res.number}, ${money(n, account.currency)}` });
+      }
       onClose();
     } catch (e) {
       setError(getErrorMessage(e));
@@ -776,11 +794,54 @@ function MoneyOutModal({ open, onClose, fin, accounts }: { open: boolean; onClos
               label="Property"
               hint={property ? `Charged to ${property.landlordName}. Also shown in SyncStay expenses.` : undefined}
             >
-              <Select value={propertyId} onChange={(e) => setPropertyId(e.target.value)} disabled={properties === undefined}>
+              <Select
+                value={propertyId}
+                onChange={(e) => {
+                  setPropertyId(e.target.value);
+                  setRepairExpenseId("");
+                }}
+                disabled={properties === undefined}
+              >
                 <option value="">{properties === undefined ? "Loading..." : "Pick a property"}</option>
                 {properties?.map((p) => (
                   <option key={p._id} value={p._id}>
                     {p.name} ({p.landlordName})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          {purpose === "landlord_expense" && propertyId && (repairs?.length ?? 0) > 0 && (
+            <Field
+              label="Repair this pays"
+              hint={
+                repair?.hold === "pending"
+                  ? "Waiting for the landlord's approval. It can be paid once they approve it."
+                  : repair?.hold === "declined"
+                    ? "The landlord declined this repair, so it can't be paid from their trust money."
+                    : repair
+                      ? "Linked to the repair, so it counts once on the landlord's statement."
+                      : "Pick the repair if this pays one. Leave it for rates, levies and other costs."
+              }
+            >
+              <Select
+                value={repairExpenseId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setRepairExpenseId(id);
+                  const r = repairs?.find((x) => x._id === id);
+                  if (r) {
+                    if (!amount) setAmount(String(r.amount));
+                    if (!description.trim()) setDescription(r.description);
+                    if (!supplier.trim() && r.supplier) setSupplier(r.supplier);
+                  }
+                }}
+              >
+                <option value="">Not a repair</option>
+                {repairs?.map((r) => (
+                  <option key={r._id} value={r._id}>
+                    {r.description}, {money(r.amount, r.currency)}
+                    {r.hold === "pending" ? " (waiting for approval)" : r.hold === "declined" ? " (declined)" : ""}
                   </option>
                 ))}
               </Select>
@@ -832,6 +893,78 @@ function MoneyOutModal({ open, onClose, fin, accounts }: { open: boolean; onClos
         </Field>
       </div>
     </Modal>
+  );
+}
+
+// ── Supplier payments waiting for a director ─────────────────────────
+
+function SupplierPaymentsWaiting() {
+  const rows = useQuery(api.finance.supplierPayments.listPrepared);
+  const approve = useMutation(api.finance.supplierPayments.approve);
+  const cancel = useMutation(api.finance.supplierPayments.cancel);
+  const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  if (!rows?.length) return null;
+
+  const act = async (id: string, fn: () => Promise<unknown>, done: string) => {
+    setBusyId(id);
+    setError(null);
+    try {
+      await fn();
+      animatedToast.success(done);
+    } catch (e) {
+      setError(getErrorMessage(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <Section title={`Supplier payments waiting for a director (${rows.length})`}>
+      <div className="space-y-3 p-4">
+        <FormError message={error} />
+        <ul className="divide-y divide-border">
+          {rows.map((r) => (
+            <li key={r._id} className="flex flex-wrap items-start justify-between gap-3 py-3">
+              <div className="min-w-0 text-sm">
+                <p className="font-medium">
+                  {money(r.amount, r.currency)} to {r.supplier || "a supplier"}
+                </p>
+                <p className="text-text-muted">
+                  {r.description}. {r.propertyName} ({r.landlordName}). {dateLabel(r.date)}, {r.method}.
+                  {r.forRepair ? " Pays a repair." : ""} Prepared by {r.preparedBy}, voucher {r.number}.
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-2">
+                {r.canApprove && (
+                  <Button
+                    size="sm"
+                    disabled={busyId === r._id}
+                    onClick={() =>
+                      act(r._id, () => approve({ id: r._id as Id<"finSupplierPayments"> }), `Paid ${money(r.amount, r.currency)}`)
+                    }
+                  >
+                    Approve and pay
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyId === r._id}
+                  onClick={() => {
+                    const reason = window.prompt("Why is this payment being cancelled?");
+                    if (!reason?.trim()) return;
+                    act(r._id, () => cancel({ id: r._id as Id<"finSupplierPayments">, reason }), "Payment cancelled");
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Section>
   );
 }
 
