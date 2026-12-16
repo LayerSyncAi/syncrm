@@ -17,7 +17,7 @@ import { validateName, validatePhone, validateEmail } from "@/lib/validators";
 import { leadToasts, locationToasts } from "@/lib/toast";
 import { getErrorMessage } from "@/lib/errors";
 
-type InterestType = "rent" | "buy";
+type InterestType = "rent" | "buy" | "stand";
 
 export interface EditableLead {
   _id: Id<"leads">;
@@ -52,6 +52,9 @@ const UNASSIGNED = "";
  */
 export function LeadEditModal({ open, lead, currentUser, onClose }: LeadEditModalProps) {
   const updateDetails = useMutation(api.leads.updateDetails);
+  // "Stand" (a SyncDev stand) is offered to people who use SyncDev, or when the lead already is one.
+  const hub = useQuery(api.hub.getContext, open ? {} : "skip");
+  const canPickStand = !!hub?.myModules?.includes("dev") || lead.interestType === "stand";
   const locations = useQuery(api.locations.list, open ? {} : "skip");
   const isAdmin = currentUser.role === "admin";
   const agents = useQuery(api.users.listForAssignment, open ? {} : "skip");
@@ -297,6 +300,7 @@ export function LeadEditModal({ open, lead, currentUser, onClose }: LeadEditModa
               options={[
                 { value: "rent", label: "Renting" },
                 { value: "buy", label: "Buying" },
+                ...(canPickStand ? [{ value: "stand", label: "Buying a stand", description: "A stand in a SyncDev development" }] : []),
               ]}
             />
           </div>

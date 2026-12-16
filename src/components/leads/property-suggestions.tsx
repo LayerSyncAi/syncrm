@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { propertyToasts } from "@/lib/toast";
 import { formatMoney, getCurrencySymbol } from "@/lib/currency";
+import { interestLabel } from "@/lib/leads/interest";
 
 // --- #26-28 animation variants ---
 
@@ -157,7 +158,7 @@ export function PropertySuggestions({
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
           <div>
             <span className="text-text-muted">Interest:</span>
-            <span className="ml-1 font-medium">{lead.interestType === "buy" ? "Buying" : "Renting"}</span>
+            <span className="ml-1 font-medium">{interestLabel(lead.interestType)}</span>
           </div>
           <div>
             <span className="text-text-muted">Budget:</span>

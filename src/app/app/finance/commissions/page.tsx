@@ -16,6 +16,7 @@ import { ListSkeleton } from "@/components/ui/list-skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { animatedToast } from "@/components/ui/animated-toaster";
 import { getErrorMessage } from "@/lib/errors";
+import { AgentStandCommissions } from "@/components/finance/stand-commissions";
 import { FormError, StatTile, StayPageHeader } from "@/components/stay/page-header";
 import { METHOD_OPTIONS, dateLabel, formatTotals, money, parseAmount, type CurrencyTotals, type FinCurrency } from "@/lib/finance/format";
 
@@ -225,6 +226,8 @@ export default function FinanceCommissionsPage() {
           })}
         </div>
       )}
+
+      <AgentStandCommissions />
 
       {action && (
         <MoneyModal

@@ -85,6 +85,11 @@ export const leadToasts = {
       description: `Lead moved to "${stageName}".`,
     }),
 
+  standSellOpened: () =>
+    animatedToast.info("Sell form opened", {
+      description: "This deal is for a stand, so SyncDev's Sell form is open with the buyer filled in.",
+    }),
+
   stageMoveFailed: (detail?: string) =>
     animatedToast.error("Stage update failed", {
       description: detail || "Could not move lead to new stage.",

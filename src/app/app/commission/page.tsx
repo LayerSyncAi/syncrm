@@ -12,6 +12,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatTile, StayPageHeader } from "@/components/stay/page-header";
 import { useFinancePdf } from "@/components/finance/use-pdf";
 import { useRequireAuth } from "@/hooks/useAuth";
+import { MyStandCommissions } from "@/components/finance/stand-commissions";
 import { dateLabel, formatTotals, money, todayLocal, type CurrencyTotals } from "@/lib/finance/format";
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -179,6 +180,8 @@ export default function MyCommissionPage() {
           </div>
         </>
       )}
+
+      <MyStandCommissions />
     </div>
   );
 }

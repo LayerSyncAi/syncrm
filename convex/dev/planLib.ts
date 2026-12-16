@@ -262,3 +262,25 @@ export function overdueBeyondGrace(rows: Array<{ dueDate: string; amount: number
   const cutoff = new Date(Date.parse(`${today}T00:00:00Z`) - graceDays * 86_400_000).toISOString().slice(0, 10);
   return round2(rows.filter((r) => r.dueDate < cutoff).reduce((a, r) => a + Math.max(0, r.amount - r.paid), 0));
 }
+
+/**
+ * Whether a free stand suits a Stand lead's wishes (3.4): the development
+ * they want, a size within their range and a price within their budget. A
+ * lead with no wishes at all matches nothing, so agents are not flooded.
+ */
+export function standFits(
+  stand: { developmentId: string; sizeSqm?: number | null; price: number; currency: string },
+  prefs: { developmentId?: string; minSqm?: number; maxSqm?: number; budgetMax?: number; budgetCurrency?: string } | undefined
+): boolean {
+  if (!prefs) return false;
+  const any = prefs.developmentId || prefs.minSqm !== undefined || prefs.maxSqm !== undefined || prefs.budgetMax !== undefined;
+  if (!any) return false;
+  if (prefs.developmentId && prefs.developmentId !== stand.developmentId) return false;
+  if (prefs.minSqm !== undefined || prefs.maxSqm !== undefined) {
+    if (!stand.sizeSqm) return false;
+    if (prefs.minSqm !== undefined && stand.sizeSqm < prefs.minSqm) return false;
+    if (prefs.maxSqm !== undefined && stand.sizeSqm > prefs.maxSqm) return false;
+  }
+  if (prefs.budgetMax !== undefined && prefs.budgetMax > 0 && (!prefs.budgetCurrency || prefs.budgetCurrency === stand.currency) && stand.price > prefs.budgetMax) return false;
+  return true;
+}

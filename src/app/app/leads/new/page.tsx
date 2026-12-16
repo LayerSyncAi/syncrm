@@ -24,7 +24,7 @@ import { validateName, validatePhone, validateEmail } from "@/lib/validators";
 
 type Source = LeadSource;
 
-type InterestType = "rent" | "buy";
+type InterestType = "rent" | "buy" | "stand";
 
 interface FieldState {
   value: string;
@@ -93,7 +93,7 @@ export default function NewLeadPage() {
   // Lead form state
   const [source, setSource] = useState<Source>("walk_in");
   const [interestType, setInterestType] = useState<InterestType>(
-    prefillInterestType === "buy" || prefillInterestType === "rent"
+    prefillInterestType === "buy" || prefillInterestType === "rent" || prefillInterestType === "stand"
       ? prefillInterestType
       : "rent"
   );
@@ -149,6 +149,9 @@ export default function NewLeadPage() {
   const stages = useQuery(api.stages.list);
   const locations = useQuery(api.locations.list);
   const users = useQuery(api.users.listForAssignment);
+  // "Stand" (a SyncDev stand) is offered only to people who use SyncDev.
+  const hub = useQuery(api.hub.getContext);
+  const canPickStand = !!hub?.myModules?.includes("dev") || interestType === "stand";
   const contactsResult = useQuery(
     api.contacts.list,
     user ? { q: debouncedContactSearch || undefined } : "skip"
@@ -411,7 +414,9 @@ export default function NewLeadPage() {
 
     setIsSubmitting(true);
     try {
-      const propertyCount = selectedPropertyIds.size;
+      // Stand leads are matched to SyncDev stands, never to properties.
+      const propertyIdsToSend = interestType === "stand" ? [] : Array.from(selectedPropertyIds);
+      const propertyCount = propertyIdsToSend.length;
       const leadId = await createLeadWithProperties({
         contactId: selectedContactId as Id<"contacts">,
         source,
@@ -426,9 +431,7 @@ export default function NewLeadPage() {
           isAdmin && selectedOwner
             ? (selectedOwner as Id<"users">)
             : undefined,
-        propertyIds: selectedPropertyIds.size > 0
-          ? Array.from(selectedPropertyIds)
-          : undefined,
+        propertyIds: propertyIdsToSend.length > 0 ? propertyIdsToSend : undefined,
       });
       if (propertyCount > 1) {
         leadToasts.created(`${propertyCount} leads created — one per property`);
@@ -636,6 +639,7 @@ export default function NewLeadPage() {
                   options={[
                     { value: "rent", label: "Rent" },
                     { value: "buy", label: "Buy" },
+                    ...(canPickStand ? [{ value: "stand", label: "Stand", description: "A stand in a SyncDev development" }] : []),
                   ]}
                 />
               </div>
@@ -796,6 +800,14 @@ export default function NewLeadPage() {
             transition={{ type: "spring", stiffness: 300, damping: 24, delay: 0.08 }}
             className="space-y-4"
           >
+            {interestType === "stand" ? (
+              <Card className="p-5">
+                <h3 className="text-sm font-semibold">Stands</h3>
+                <p className="text-xs text-text-muted mt-0.5">
+                  Stand leads are matched to SyncDev stands, not properties. Once the lead is saved, attach the stands they are interested in and say what they want on the lead.
+                </p>
+              </Card>
+            ) : (
             <Card className="p-5">
               <div className="flex items-center justify-between mb-4">
                 <div>
@@ -944,6 +956,7 @@ export default function NewLeadPage() {
                 </div>
               )}
             </Card>
+            )}
 
             {/* Save CTA */}
             <div className="flex gap-3">
@@ -958,7 +971,7 @@ export default function NewLeadPage() {
               <Button type="submit" disabled={isSubmitting} className="flex-1">
                 {isSubmitting
                   ? "Saving..."
-                  : selectedPropertyIds.size > 0
+                  : selectedPropertyIds.size > 0 && interestType !== "stand"
                     ? `Save lead + ${selectedPropertyIds.size} propert${selectedPropertyIds.size !== 1 ? "ies" : "y"}`
                     : "Save lead"}
               </Button>

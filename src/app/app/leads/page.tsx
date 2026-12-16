@@ -34,6 +34,8 @@ import { KanbanBoard } from "@/components/leads/kanban-board";
 import { ContactActions } from "@/components/common/contact-actions";
 import { TemperatureChip } from "@/components/leads/temperature";
 import { PhoneMainAction } from "@/components/ui/phone-main-action";
+import { interestLabel } from "@/lib/leads/interest";
+import { openStandSale } from "@/lib/leads/stand-sale";
 
 const listVariants = {
   hidden: {},
@@ -115,7 +117,7 @@ const LeadTableRow = React.memo(function LeadTableRow({
           variant={lead.interestNeedsReview ? "warning" : lead.interestType === "buy" ? "default" : "info"}
           title={lead.interestNeedsReview ? "Interest type needs review" : undefined}
         >
-          {lead.interestType === "buy" ? "Buy" : "Rent"}
+          {interestLabel(lead.interestType, true)}
           {lead.interestNeedsReview ? " ?" : ""}
         </Badge>
       </TableCell>
@@ -219,7 +221,7 @@ const LeadCard = React.memo(function LeadCard({
           variant={lead.interestNeedsReview ? "warning" : lead.interestType === "buy" ? "default" : "info"}
           title={lead.interestNeedsReview ? "Interest type needs review" : undefined}
         >
-          {lead.interestType === "buy" ? "Buy" : "Rent"}
+          {interestLabel(lead.interestType, true)}
           {lead.interestNeedsReview ? " ?" : ""}
         </Badge>
         {lead.propertyTitle && (
@@ -434,9 +436,12 @@ export default function LeadsPage() {
   ) => {
     const stage = stages?.find((s) => s._id === newStageId);
     try {
-      await moveStage({ leadId, stageId: newStageId });
+      const result = await moveStage({ leadId, stageId: newStageId });
       const stageName = stage?.name || "new stage";
       leadToasts.stageMoved(stageName);
+
+      // A Stand deal just won: SyncDev's Sell form opens on the stand, prefilled.
+      if (openStandSale(result, router.push)) return;
 
       // Show sibling leads modal when won or under contract
       const isWon = stage?.isTerminal && stage?.terminalOutcome === "won";
@@ -453,7 +458,7 @@ export default function LeadsPage() {
       console.error("Failed to update stage:", error);
       leadToasts.stageMoveFailed(error instanceof Error ? error.message : undefined);
     }
-  }, [moveStage, stages, leads]);
+  }, [moveStage, stages, leads, router]);
 
   const toggleSiblingLead = useCallback((siblingLeadId: string) => {
     setSiblingLeadsToClose((prev) => {
@@ -987,7 +992,7 @@ export default function LeadsPage() {
                   <div className="min-w-0 flex-1">
                     <p className="font-medium">{sibling.fullName}</p>
                     <p className="text-xs text-text-muted">
-                      {sibling.interestType === "buy" ? "Buying" : "Renting"} &middot; Stage: {sibling.stageName}
+                      {interestLabel(sibling.interestType)} &middot; Stage: {sibling.stageName}
                     </p>
                     {sibling.properties && sibling.properties.length > 0 && (
                       <p className="text-xs text-text-muted mt-0.5">

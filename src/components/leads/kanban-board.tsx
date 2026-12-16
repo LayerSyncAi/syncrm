@@ -20,6 +20,8 @@ import {
   Trophy,
   XCircle,
 } from "lucide-react";
+import { interestLabel } from "@/lib/leads/interest";
+import { openStandSale } from "@/lib/leads/stand-sale";
 
 // ─── Types ───────────────────────────────────────────────────────────
 
@@ -212,7 +214,7 @@ const KanbanCard = React.memo(function KanbanCard({
               : "bg-info/10 text-info"
           )}
         >
-          {lead.interestType === "buy" ? "Buy" : "Rent"}
+          {interestLabel(lead.interestType, true)}
         </span>
       </div>
 
@@ -281,7 +283,7 @@ function TouchGhost({ lead, pos }: { lead: KanbanLead; pos: { x: number; y: numb
               : "bg-info/10 text-info"
           )}
         >
-          {lead.interestType === "buy" ? "Buy" : "Rent"}
+          {interestLabel(lead.interestType, true)}
         </span>
       </div>
       <p className="text-[11px] text-text-muted mt-1 truncate">
@@ -383,6 +385,7 @@ function KanbanColumn({
 // ─── Kanban Board ────────────────────────────────────────────────────
 
 export function KanbanBoard({ stages, columns, onSiblingResolution }: KanbanBoardProps) {
+  const router = useRouter();
   const moveStage = useMutation(api.leads.moveStage);
   const [draggingLeadId, setDraggingLeadId] = useState<string | null>(null);
   const [dragOverStageId, setDragOverStageId] = useState<string | null>(null);
@@ -438,11 +441,14 @@ export function KanbanBoard({ stages, columns, onSiblingResolution }: KanbanBoar
       }
 
       try {
-        await moveStage({
+        const result = await moveStage({
           leadId: leadId as Id<"leads">,
           stageId: targetStageId as Id<"pipelineStages">,
         });
         leadToasts.stageMoved(targetStage.name);
+
+        // A Stand deal just won: SyncDev's Sell form opens on the stand, prefilled.
+        if (openStandSale(result, router.push)) return;
 
         const isWon = targetStage.isTerminal && targetStage.terminalOutcome === "won";
         const isUnderContract = !targetStage.isTerminal && targetStage.name.toLowerCase() === "under contract";
@@ -455,7 +461,7 @@ export function KanbanBoard({ stages, columns, onSiblingResolution }: KanbanBoar
         );
       }
     },
-    [leadStageMap, stages, moveStage, findLead, onSiblingResolution]
+    [leadStageMap, stages, moveStage, findLead, onSiblingResolution, router]
   );
 
   // ─── Desktop drag handlers ──────────────────────────────────────

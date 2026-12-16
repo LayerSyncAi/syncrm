@@ -176,7 +176,8 @@ export default defineSchema({
     // generic "property_portal" source, so an agent can reassign them to the
     // real platform. Cleared as soon as the source is changed.
     sourceNeedsReview: v.optional(v.boolean()),
-    interestType: v.union(v.literal("rent"), v.literal("buy")),
+    // stand: a buyer for a stand in a SyncDev development (3.2).
+    interestType: v.union(v.literal("rent"), v.literal("buy"), v.literal("stand")),
     budgetCurrency: v.optional(v.string()),
     budgetMin: v.optional(v.number()),
     budgetMax: v.optional(v.number()),
@@ -205,6 +206,18 @@ export default defineSchema({
     lastActivityAt: v.optional(v.number()),
     activityCount: v.optional(v.number()),
     computedScore: v.optional(v.number()),
+    // Stand buyers (Sync Dev 3.2 to 3.4): what they want, and the sale and
+    // stage SyncDev moved the deal from, so a cancelled sale can move it back.
+    standPrefs: v.optional(
+      v.object({
+        developmentId: v.optional(v.id("finDevelopments")),
+        minSqm: v.optional(v.number()),
+        maxSqm: v.optional(v.number()),
+        payment: v.optional(v.union(v.literal("cash"), v.literal("terms"), v.literal("either"))),
+      })
+    ),
+    devSaleId: v.optional(v.id("finStands")),
+    devPreviousStageId: v.optional(v.id("pipelineStages")),
     // Merge / archive
     isArchived: v.optional(v.boolean()),
     mergedIntoLeadId: v.optional(v.id("leads")),

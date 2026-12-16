@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { StaggeredDropDown } from "@/components/ui/staggered-dropdown";
 import { ContactActions } from "@/components/common/contact-actions";
+import { interestLabel } from "@/lib/leads/interest";
 
 const formatDate = (timestamp: number) =>
   new Date(timestamp).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -96,7 +97,7 @@ export const LeadHeroCard = React.memo(function LeadHeroCard({
                 {lead.closedAt ? (stage?.terminalOutcome === "won" ? "Won" : "Lost") : "Open"}
               </Badge>
               <Badge variant={lead.interestType === "buy" ? "default" : "info"}>
-                {lead.interestType === "buy" ? "Buying" : "Renting"}
+                {interestLabel(lead.interestType)}
               </Badge>
               {lead.interestNeedsReview && (
                 <Badge variant="warning" title="The import could not read this lead's interest type. Confirm it with Edit details.">

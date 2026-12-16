@@ -4,7 +4,7 @@ import * as React from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { useMutation } from "convex/react";
-import { Building2, CheckSquare, Clock, Download, Grid3x3, Layers, Pencil, Percent, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { Building2, CheckSquare, Clock, Download, FileUp, Grid3x3, Layers, MessageCircle, Pencil, Percent, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { api } from "../../../../../../convex/_generated/api";
 import { isExternal, matchStandNumbers } from "../../../../../../convex/dev/lib";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,9 @@ import {
   type StandStatus,
 } from "@/components/dev/inventory";
 import { BulkPriceModal, BulkStatusModal, SetupModal } from "@/components/dev/bulk";
+import { UploadStandsModal, UploadsList } from "@/components/dev/upload";
+import { whatsAppHref } from "@/lib/phone";
+import type { Id } from "../../../../../../convex/_generated/dataModel";
 import { Select } from "@/components/ui/select";
 import { animatedToast } from "@/components/ui/animated-toaster";
 import { getErrorMessage } from "@/lib/errors";
@@ -70,7 +73,12 @@ export default function DevelopmentPage() {
 
   const [filter, setFilter] = React.useState<Filter>("all");
   const [q, setQ] = React.useState("");
-  const [openId, setOpenId] = React.useState<string | null>(null);
+  // ?stand= opens a stand (from an alert); ?sell=&lead= opens Sell from a Won deal (3.3, 3.4).
+  const [openId, setOpenId] = React.useState<string | null>(() => searchParams.get("sell") ?? searchParams.get("stand"));
+  const [sellLeadId] = React.useState(() => searchParams.get("lead"));
+  const lead = useQuery(api.leads.getById, sellLeadId ? { leadId: sellLeadId as Id<"leads"> } : "skip");
+  const [uploading, setUploading] = React.useState(false);
+  const [interestQ, setInterestQ] = React.useState("");
   const [editId, setEditId] = React.useState<string | null>(null);
   const [adding, setAdding] = React.useState(() => searchParams.get("add") === "1");
   const [editingDev, setEditingDev] = React.useState(false);
@@ -91,6 +99,7 @@ export default function DevelopmentPage() {
   const [maxSize, setMaxSize] = React.useState("");
   const [maxPrice, setMaxPrice] = React.useState("");
   const confirm = useMutation(api.dev.inventory.confirmAvailability);
+  const interests = useQuery(api.dev.crm.listInterests, id ? { developmentId: id } : "skip");
 
   const stands = React.useMemo(() => inv?.stands ?? [], [inv]);
   // The price most stands carry, offered when adding more.
@@ -239,6 +248,10 @@ export default function DevelopmentPage() {
               <Button variant="secondary" className="gap-2" onClick={() => setSetupOpen(true)}>
                 <Layers className="h-4 w-4" />
                 Types and phases
+              </Button>
+              <Button variant="secondary" className="gap-2" onClick={() => setUploading(true)}>
+                <FileUp className="h-4 w-4" />
+                Upload stand list
               </Button>
               {hasInterest && (
                 <Button variant="secondary" className="gap-2" onClick={() => setInterestOpen(true)}>
@@ -406,7 +419,51 @@ export default function DevelopmentPage() {
         )}
       </Section>
 
-      {open && (
+      {interests && interests.length > 0 && (
+        <Section
+          title={`Interested (${interests.length})`}
+          actions={<Input className="w-full sm:w-56" placeholder="Name or stand" value={interestQ} onChange={(e) => setInterestQ(e.target.value)} aria-label="Find someone interested" />}
+        >
+          <div className="divide-y divide-border text-sm">
+            {interests
+              .filter((i) => !interestQ.trim() || `${i.name} ${i.standNumber} ${i.phone}`.toLowerCase().includes(interestQ.trim().toLowerCase()))
+              .map((i) => {
+                const wa = whatsAppHref(i.phone);
+                return (
+                  <div key={i._id} className="flex flex-wrap items-center gap-2 py-1.5">
+                    <button type="button" className="w-14 shrink-0 text-left font-semibold hover:underline" onClick={() => setOpenId(i.standId)}>
+                      {i.standNumber}
+                    </button>
+                    <span className="min-w-0 flex-1 truncate">
+                      {i.leadId ? (
+                        <a href={`/app/leads/${i.leadId}`} className="font-medium hover:underline">
+                          {i.name}
+                        </a>
+                      ) : (
+                        <span className="font-medium">{i.name}</span>
+                      )}
+                      <span className="text-text-muted">
+                        {i.phone ? ` · ${i.phone}` : ""} · {i.agentName} · {SHORT_LABELS[i.standStatus]}
+                        {i.note ? ` · ${i.note}` : ""}
+                      </span>
+                    </span>
+                    {wa && (
+                      <a href={wa} target="_blank" rel="noopener noreferrer" className="rounded p-1 text-primary-ink hover:bg-surface-2" aria-label={`WhatsApp ${i.name}`}>
+                        <MessageCircle className="h-4 w-4" />
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </Section>
+      )}
+
+      {canManage && (
+        <UploadsList developmentId={dev._id} canManage={canManage} />
+      )}
+
+      {open && (!sellLeadId || lead !== undefined) && (
         <StandPanel
           key={open._id + open.status}
           stand={open}
@@ -416,8 +473,16 @@ export default function DevelopmentPage() {
           canManage={canManage}
           canRelease={canManage || open.reservedFor?.byUserId === inv?.role.userId}
           userId={inv.role.userId}
+          fromLead={
+            sellLeadId && lead?.lead && open._id === searchParams.get("sell")
+              ? { leadId: lead.lead._id as Id<"leads">, name: String(lead.lead.fullName ?? ""), phone: String(lead.lead.phone ?? ""), email: String(lead.lead.email ?? ""), contactId: lead.lead.contactId as Id<"contacts"> }
+              : undefined
+          }
           today={inv?.today ?? today}
-          onClose={() => setOpenId(null)}
+          onClose={() => {
+            setOpenId(null);
+            if (searchParams.get("stand") || searchParams.get("sell")) router.replace(pathname);
+          }}
           onEdit={() => {
             setOpenId(null);
             setEditId(open._id);
@@ -451,7 +516,10 @@ export default function DevelopmentPage() {
       {editing && <EditStandModal stand={editing} currency={c} phases={devInfo.phases} standTypes={devInfo.standTypes} onClose={() => setEditId(null)} />}
       {adding && canManage && <AddStandsModal developmentId={dev._id} currency={c} defaultPrice={usualPrice} phases={devInfo.phases} standTypes={devInfo.standTypes} onClose={closeAdd} />}
       {editingDev && <DevelopmentModal dev={dev} financeOn={financeOn} canManage={canManage} onClose={() => setEditingDev(false)} onDeleted={() => router.push("/app/dev/developments")} />}
-      {setupOpen && <SetupModal developmentId={dev._id} currency={c} phases={devInfo.phases} standTypes={devInfo.standTypes} onClose={() => setSetupOpen(false)} />}
+      {uploading && (
+        <UploadStandsModal developmentId={dev._id} currency={c} existing={stands.map((s) => s.number)} phases={devInfo.phases} standTypes={devInfo.standTypes} onClose={() => setUploading(false)} />
+      )}
+      {setupOpen && <SetupModal developmentId={dev._id} currency={c} phases={devInfo.phases} standTypes={devInfo.standTypes} agentConfigId={devInfo.agentCommissionConfigId} onClose={() => setSetupOpen(false)} />}
       {bulk === "status" && <BulkStatusModal developmentId={dev._id} stands={picked} today={inv.today} onClose={() => setBulk(null)} onDone={stopSelecting} />}
       {bulk === "price" && <BulkPriceModal developmentId={dev._id} stands={picked} currency={c} onClose={() => setBulk(null)} onDone={stopSelecting} />}
       {interestOpen && <InterestModal devs={[dev]} fixed={dev} today={today} onClose={() => setInterestOpen(false)} />}

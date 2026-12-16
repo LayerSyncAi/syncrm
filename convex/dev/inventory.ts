@@ -15,6 +15,7 @@ import { devStandType, devPhase } from "../schemas/devShared";
 import { SalesAccess, canSeeSale, devAudit, getDevelopment, requireManage, requireSales } from "./access";
 import { insertStand, upsertBuyer } from "./sales";
 import { logStandEvent } from "./events";
+import { dealForSale, ensureStandLead, notifyStandChange, notifyStandsChange, onStandReleased, onStandReserved } from "./crm";
 import {
   EXTERNAL_STATUSES,
   STATUS_NAMES,
@@ -30,6 +31,7 @@ import {
   type StandType,
 } from "./lib";
 import { capitalOf, generateSchedule, type PlanTerms } from "./planLib";
+import { orgModules } from "../lib/modules";
 
 async function getInventoryStand(ctx: Parameters<typeof todayForOrg>[0], orgId: Id<"organizations">, id: Id<"devStands">) {
   const s = await ctx.db.get(id);
@@ -57,6 +59,15 @@ export const list = query({
       ).map((s) => [s._id as string, s])
     );
     const users = new Map((await ctx.db.query("users").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect()).map((u) => [u._id as string, u]));
+    // Who is interested in each stand (3.2): "3 interested" on the stand.
+    const interestRows = await ctx.db.query("devStandInterests").withIndex("by_development", (q) => q.eq("developmentId", dev._id)).collect();
+    const interested = new Map<string, string[]>();
+    // An agent sees the names of their own people only; everyone sees how many (5.1).
+    const interestCount = new Map<string, number>();
+    for (const i of interestRows) {
+      interestCount.set(i.standId, (interestCount.get(i.standId) ?? 0) + 1);
+      if (access.canManage || (i.agentUserId ?? i.createdByUserId) === access.user._id) interested.set(i.standId, [...(interested.get(i.standId) ?? []), i.name]);
+    }
     const confirmedBy = dev.availabilityConfirmedByUserId ? users.get(dev.availabilityConfirmedByUserId) : undefined;
     return {
       development: {
@@ -72,6 +83,8 @@ export const list = query({
         servicing: dev.servicing ?? "",
         titleStatus: dev.titleStatus ?? "",
         defaultPlanId: dev.defaultPlanId ?? null,
+        agentCommissionConfigId: dev.agentCommissionConfigId ?? null,
+        commissionPct: dev.commissionPct,
         developerName: dev.developerName,
         developerPhone: dev.developerPhone ?? "",
         // When someone last checked availability with the developer (2.4).
@@ -82,7 +95,7 @@ export const list = query({
           stale: availabilityStale(dev.availabilityConfirmedAt, Date.now(), dev.availabilityStaleHours ?? 24),
         },
       },
-      role: { canManage: access.canManage, financeOn: access.financeOn, userId: access.user._id },
+      role: { canManage: access.canManage, financeOn: access.financeOn, userId: access.user._id, crmOn: access.org ? orgModules(access.org).includes("crm") : false },
       // The agency's date, for plan and reservation defaults.
       today,
       stands: stands
@@ -110,6 +123,8 @@ export const list = query({
                 : null,
             external: isExternal(status) ? s.external ?? null : null,
             agentName: agentId ? userLabel(users.get(agentId)) : "",
+            interested: interested.get(s._id) ?? [],
+            interestedCount: interestCount.get(s._id) ?? 0,
             notes: s.notes ?? "",
             sale:
               sale && visible
@@ -288,11 +303,15 @@ export const reserve = mutation({
       const c = await ctx.db.get(args.contactId);
       if (!c || c.orgId !== access.orgId) throw new ConvexError("Contact not found");
     }
+    // The buyer as a contact, and a SynCRM deal when the agency has SynCRM (3.1, 3.3).
+    const contactId = await upsertBuyer(ctx, access, { contactId: args.contactId, name, phone: args.phone });
+    const leadId = contactId ? await ensureStandLead(ctx, access, { contactId, agentUserId, developmentId: s.developmentId }) : undefined;
     await ctx.db.patch(s._id, {
       status: "reserved",
-      reservedFor: { name, phone: args.phone?.trim() || undefined, until: args.until || undefined, byUserId: access.user._id, contactId: args.contactId, agentUserId },
+      reservedFor: { name, phone: args.phone?.trim() || undefined, until: args.until || undefined, byUserId: access.user._id, contactId, agentUserId, leadId },
       updatedAt: Date.now(),
     });
+    await onStandReserved(ctx, access.orgId, leadId);
     await logStandEvent(ctx, access.user, s, "reserved", { from: "available", to: "reserved", note: `For ${name}${args.until ? ` until ${args.until}` : ""}` });
     await devAudit(ctx, access, { action: "dev.stand_reserve", description: `Reserved stand ${s.number} for ${name}`, targetType: "devStand", targetId: s._id });
   },
@@ -308,6 +327,8 @@ export const release = mutation({
     if (!access.canManage && s.reservedFor?.byUserId !== access.user._id) throw new ConvexError("Only the person who reserved it or a sales manager can release it");
     await ctx.db.patch(s._id, { status: "available", reservedFor: undefined, updatedAt: Date.now() });
     await logStandEvent(ctx, access.user, s, "released", { from: "reserved", to: "available", note: s.reservedFor ? `Was for ${s.reservedFor.name}` : undefined });
+    await onStandReleased(ctx, access.orgId, s.reservedFor?.leadId);
+    await notifyStandChange(ctx, s, "available");
     await devAudit(ctx, access, { action: "dev.stand_release", description: `Released stand ${s.number}`, targetType: "devStand", targetId: s._id });
   },
 });
@@ -368,6 +389,8 @@ export const sell = mutation({
     price: v.optional(v.number()),
     planId: v.optional(v.id("devPlans")),
     planOptions: v.optional(v.object({ start: v.string(), firstDue: v.string(), months: v.optional(v.number()), payInFull: v.optional(v.boolean()) })),
+    // The SynCRM deal this sale closes, when opened from a Won deal (3.3).
+    leadId: v.optional(v.id("leads")),
     plan: v.optional(v.object({ deposit: v.number(), depositDue: v.string(), count: v.number(), firstDue: v.string() })),
     schedule: v.optional(v.array(rowArg)),
   },
@@ -425,8 +448,22 @@ export const sell = mutation({
     } else {
       throw new ConvexError("Pick a payment plan");
     }
-    const buyerContactId = await upsertBuyer(ctx, access, { contactId: args.buyerContactId, name: args.buyerName, email: args.buyerEmail, phone: args.buyerPhone });
+    let leadId: Id<"leads"> | undefined;
+    let contactIdArg = args.buyerContactId;
+    if (args.leadId) {
+      const lead = await ctx.db.get(args.leadId);
+      if (!lead || lead.orgId !== access.orgId) throw new ConvexError("Deal not found");
+      if (!access.canManage && lead.ownerUserId !== access.user._id) throw new ConvexError("This deal is another agent's");
+      leadId = lead._id;
+      contactIdArg = contactIdArg ?? lead.contactId;
+    }
+    const buyerContactId = await upsertBuyer(ctx, access, { contactId: contactIdArg, name: args.buyerName, email: args.buyerEmail, phone: args.buyerPhone });
+    // The deal: the one named, the reservation's, or the buyer's open Stand
+    // deal, never one already closed on another stand (3.1, 3.3).
+    if (!leadId && s.reservedFor?.leadId && (!s.reservedFor.contactId || s.reservedFor.contactId === buyerContactId)) leadId = s.reservedFor.leadId;
+    leadId = await dealForSale(ctx, access, { leadId, contactId: buyerContactId, agentUserId, developmentId: s.developmentId });
     const saleId = await insertStand(ctx, access, {
+      leadId,
       developmentId: s.developmentId,
       standNumber: s.number,
       buyerContactId,
@@ -506,6 +543,7 @@ export const setStatus = mutation({
     );
     const now = Date.now();
     let changed = 0;
+    const changedStands: typeof stands = [];
     for (const l of lines) {
       if (!l.change) continue;
       const st = stands.find((x) => x._id === l.stand._id)!;
@@ -530,8 +568,11 @@ export const setStatus = mutation({
         note: [args.agency?.trim(), args.notes?.trim()].filter(Boolean).join(": ") || undefined,
         at: now,
       });
+      changedStands.push(st);
       changed++;
     }
+    // One alert per agent for the whole change (3.4).
+    if (args.status === "available" || args.status === "sold_other") await notifyStandsChange(ctx, changedStands, args.status);
     const skipped = lines.filter((l) => !l.change).map((l) => ({ number: l.stand.number, reason: l.reason ?? "" }));
     if (changed) {
       await devAudit(ctx, access, {
@@ -670,5 +711,6 @@ export const recordDeveloperAnswer = mutation({
     if (status !== "available") throw new ConvexError(`Stand ${s.number} is ${STATUS_NAMES[status].toLowerCase()} already`);
     await ctx.db.patch(s._id, { status: "sold_other", external: { date: today, notes: args.note?.trim() || "Developer said it is taken", byUserId: access.user._id }, updatedAt: Date.now() });
     await logStandEvent(ctx, access.user, s, "status", { from: "available", to: "sold_other", note: args.note?.trim() || "Developer said it is taken" });
+    await notifyStandChange(ctx, s, "sold_other");
   },
 });
