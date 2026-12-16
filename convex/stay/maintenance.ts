@@ -21,7 +21,7 @@ import {
 import { internal } from "../_generated/api";
 import { Doc, Id } from "../_generated/dataModel";
 import { getVisibleStayProperty, requireStay, StayAccess } from "./access";
-import { notifyUsers } from "../lib/notify";
+import { notifyUsers, orgAdminIds } from "../lib/notify";
 import { recordAudit } from "../logs";
 import { hasEstateRole } from "../lib/modules";
 import { sendEmail } from "../email";
@@ -231,6 +231,8 @@ export const list = query({
     stayPropertyId: v.optional(v.id("stayProperties")),
     unitId: v.optional(v.id("stayUnits")),
     leaseId: v.optional(v.id("stayLeases")),
+    /** Only repairs still waiting for the landlord's approval. */
+    awaitingApproval: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const access = await requireStay(ctx);
@@ -272,7 +274,8 @@ export const list = query({
       (r) =>
         r.orgId === access.orgId &&
         props.has(r.stayPropertyId) &&
-        (!args.status || r.status === args.status)
+        (!args.status || r.status === args.status) &&
+        (!args.awaitingApproval || r.landlordApproval?.status === "pending")
     );
 
     const titles = await stayPropertyTitles(ctx, props.values());
@@ -518,11 +521,22 @@ export async function changeMaintenanceStatus(
   }
 }
 
+export const PENDING_APPROVAL_ON_CLOSE =
+  "This repair is still waiting for the landlord's approval. Its cost stays off the landlord's statement and can't be paid from trust until they approve.";
+
 export const setStatus = mutation({
-  args: { id: v.id("stayMaintenance"), status: statusValidator },
+  args: {
+    id: v.id("stayMaintenance"),
+    status: statusValidator,
+    /** Set after the user has seen the warning about a pending approval. */
+    closeWithPendingApproval: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     const access = await requireStay(ctx);
     const { row, sp } = await getVisibleRequest(ctx, access, args.id);
+    if (args.status === "done" && row.landlordApproval?.status === "pending" && !args.closeWithPendingApproval) {
+      throw new ConvexError(PENDING_APPROVAL_ON_CLOSE);
+    }
     await changeMaintenanceStatus(ctx, row, sp, args.status, access.user._id);
   },
 });
@@ -602,7 +616,9 @@ export const recordCost = mutation({
       orgId: access.orgId,
     });
     if (needsApproval && approval?.status === "pending") {
-      await notifyUsers(ctx, [sp.managerUserId].filter((u) => u !== access.user._id), {
+      // The property manager follows it up; with no manager, the directors.
+      const who = sp.managerUserId ? [sp.managerUserId] : await orgAdminIds(ctx, access.orgId);
+      await notifyUsers(ctx, who.filter((u) => u !== access.user._id), {
         orgId: access.orgId,
         module: "stay",
         kind: "maintenance_approval",

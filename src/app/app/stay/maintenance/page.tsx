@@ -22,12 +22,15 @@ function Maintenance() {
   const { isLoading: authLoading } = useRequireAuth();
   const [status, setStatus] = React.useState<MaintenanceStatus | "">("");
   const [propertyId, setPropertyId] = React.useState("");
+  // ?approval=pending (the dashboard's approvals banner) shows only those.
+  const [awaitingApproval, setAwaitingApproval] = React.useState(search.get("approval") === "pending");
   const [creating, setCreating] = React.useState(search.get("new") === "1");
 
   const units = useQuery(api.stay.maintenance.unitOptions);
   const items = useQuery(api.stay.maintenance.list, {
     status: status || undefined,
     stayPropertyId: propertyId ? (propertyId as Id<"stayProperties">) : undefined,
+    awaitingApproval: awaitingApproval || undefined,
   });
 
   const properties = React.useMemo(() => {
@@ -51,12 +54,20 @@ function Maintenance() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+      <div className="grid grid-cols-2 gap-3 sm:max-w-2xl sm:grid-cols-3">
         <Select value={status} onChange={(e) => setStatus(e.target.value as MaintenanceStatus | "")} aria-label="Status">
           <option value="">All statuses</option>
           {MAINTENANCE_STATUSES.map((s) => (
             <option key={s.value} value={s.value}>{s.label}</option>
           ))}
+        </Select>
+        <Select
+          value={awaitingApproval ? "pending" : ""}
+          onChange={(e) => setAwaitingApproval(e.target.value === "pending")}
+          aria-label="Landlord approval"
+        >
+          <option value="">Any approval</option>
+          <option value="pending">Waiting for landlord approval</option>
         </Select>
         <Select value={propertyId} onChange={(e) => setPropertyId(e.target.value)} aria-label="Property">
           <option value="">All properties</option>

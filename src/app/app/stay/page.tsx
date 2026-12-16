@@ -191,6 +191,21 @@ export default function StayDashboardPage() {
         </div>
       )}
 
+      {data.pendingApprovals > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] bg-[var(--status-warning-bg)] px-5 py-4 text-sm text-[var(--status-warning-fg)]">
+          <span className="flex items-center gap-2">
+            <Wrench className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {data.pendingApprovals} repair{data.pendingApprovals === 1 ? " is" : "s are"} waiting for the landlord&apos;s approval. Their cost
+            stays off the landlord&apos;s statement until then.
+          </span>
+          <Link href="/app/stay/maintenance?approval=pending">
+            <Button variant="secondary" size="sm">
+              Open repairs
+            </Button>
+          </Link>
+        </div>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Section
           title="Leases ending soon"

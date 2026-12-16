@@ -35,6 +35,13 @@ import { recomputeInvoice } from "./invoices";
 import { recomputeStand } from "../dev/sales";
 import { documentEmail, queueDocumentEmail } from "./emails";
 import { receiptDocument } from "./documents";
+import {
+  SupplierPaymentInput,
+  checkSupplierPayment,
+  paysAtOnce,
+  postSupplierPayment,
+  prepareSupplierPayment,
+} from "./supplierPayments";
 
 function cleanText(s: string | undefined): string | undefined {
   const t = s?.trim();
@@ -135,7 +142,9 @@ export const recordIn = mutation({
  *  - expense: the agency's own costs (FN-70), with supplier and slip photo.
  *  - landlord_expense: paid from trust for a landlord (FN-40), e.g. repairs,
  *    rates or levies. Also written to SyncStay's expenses so both modules
- *    show it, unless it pays an expense already recorded there.
+ *    show it, unless it pays an expense already recorded there (a repair).
+ *    A director with one-approver settings pays at once; anyone else
+ *    prepares it for a director (finance/supplierPayments.ts).
  */
 export const recordOut = mutation({
   args: {
@@ -183,31 +192,26 @@ export const recordOut = mutation({
       ]);
     } else {
       if (!args.stayPropertyId) throw new ConvexError("Pick the property");
-      const sp = await ctx.db.get(args.stayPropertyId);
-      if (!sp || sp.orgId !== access.orgId) throw new ConvexError("Property not found");
-      let stayExpenseId = args.stayExpenseId;
-      if (stayExpenseId) {
-        const e = await ctx.db.get(stayExpenseId);
-        if (!e || e.stayPropertyId !== sp._id) throw new ConvexError("Expense not found");
-        if (e.currency !== currency) throw new ConvexError(`That expense is in ${e.currency}`);
-      } else {
-        stayExpenseId = await ctx.db.insert("stayExpenses", {
-          orgId: access.orgId,
-          stayPropertyId: sp._id,
-          date: args.date,
-          description,
-          amount,
-          currency,
-          supplier: cleanText(args.supplier),
-          rechargeToLandlord: true,
-          createdByUserId: access.user._id,
-          createdAt: Date.now(),
-        });
+      const input: SupplierPaymentInput & { number: string } = {
+        number,
+        date: args.date,
+        accountId: account._id,
+        amount,
+        method: args.method,
+        reference: header.reference,
+        description,
+        supplier: header.supplier,
+        stayPropertyId: args.stayPropertyId,
+        stayExpenseId: args.stayExpenseId,
+        attachmentId: args.attachmentId,
+      };
+      const checked = await checkSupplierPayment(ctx, access, input);
+      if (!(await paysAtOnce(ctx, access))) {
+        // Accounts (or a director, with two approvers) prepare; a director pays.
+        await prepareSupplierPayment(ctx, access, input, checked);
+        return { txId: null, number, prepared: true };
       }
-      txId = await postTransaction(ctx, access, { ...header, stayPropertyId: sp._id, stayExpenseId, contactId: sp.landlordContactId }, [
-        { currency, amount: -amount, accountId: account._id },
-        { currency, amount: -amount, ledger: "landlord", key: sp.landlordContactId, stayPropertyId: sp._id },
-      ]);
+      txId = await postSupplierPayment(ctx, access, input, checked);
     }
     await financeAudit(ctx, access, {
       action: "finance.payment",
@@ -216,7 +220,7 @@ export const recordOut = mutation({
       targetId: txId,
       targetLabel: number,
     });
-    return { txId, number };
+    return { txId, number, prepared: false };
   },
 });
 

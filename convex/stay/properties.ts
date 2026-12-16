@@ -25,6 +25,7 @@ import {
   visibleStayProperties,
 } from "./shared";
 import { personRefValidator } from "./validators";
+import { repairHolds } from "./repairApproval";
 
 const kindValidator = v.union(v.literal("residential"), v.literal("commercial"));
 const hubTypeValidator = v.union(
@@ -116,6 +117,8 @@ export const get = query({
       ctx.db.query("stayExpenses").withIndex("by_stay_property", (q) => q.eq("stayPropertyId", sp._id)).collect(),
     ]);
     const tenants = await nameMaps(ctx, { contacts: leases.map((l) => l.tenantContactId) });
+    const recent = expenses.sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 50);
+    const holds = await repairHolds(ctx, recent);
 
     return {
       _id: sp._id,
@@ -179,10 +182,7 @@ export const get = query({
           endDate: l.moveOutDate ?? l.endDate,
           status: l.status,
         })),
-      expenses: expenses
-        .sort((a, b) => (a.date < b.date ? 1 : -1))
-        .slice(0, 50)
-        .map((e) => ({
+      expenses: recent.map((e) => ({
           _id: e._id,
           date: e.date,
           description: e.description,
@@ -191,6 +191,8 @@ export const get = query({
           supplier: e.supplier ?? "",
           rechargeToLandlord: e.rechargeToLandlord,
           fromMaintenance: !!e.maintenanceId,
+          // A repair waiting for or declined by the landlord is not on their statement.
+          landlordHold: e.maintenanceId ? (holds.get(e.maintenanceId) ?? null) : null,
         })),
       canEdit: access.canEditLeases,
       canAssign: access.isDirector,

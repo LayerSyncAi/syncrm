@@ -19,6 +19,7 @@ import {
 } from "./ledger";
 import { agencyOf, leaseLabels, nameMaps, stayAudit, visibleStayProperties } from "./shared";
 import { queueEmail, statementEmail } from "./emails";
+import { chargedToLandlord, repairHolds } from "./repairApproval";
 
 async function buildStatement(ctx: QueryCtx | MutationCtx, access: StayAccess, landlordId: Id<"contacts">, month: string) {
   const sps = (await visibleStayProperties(ctx, access)).filter((sp) => sp.landlordContactId === landlordId);
@@ -62,7 +63,10 @@ export async function statementForProperties(
       }
     }
     const es = await ctx.db.query("stayExpenses").withIndex("by_stay_property", (q) => q.eq("stayPropertyId", sp._id)).collect();
-    expenses.push(...es.filter((e) => e.rechargeToLandlord && e.date >= from && e.date <= to));
+    const inMonth = es.filter((e) => e.date >= from && e.date <= to);
+    // A repair waiting for, or declined by, the landlord is not theirs to pay.
+    const holds = await repairHolds(ctx, inMonth);
+    expenses.push(...inMonth.filter((e) => chargedToLandlord(e, holds)));
   }
 
   const leaseDocs = (await Promise.all([...new Set([...payments.map((p) => p.leaseId), ...depositApplied.map((d) => d.leaseId)])].map((id) => ctx.db.get(id)))).filter(

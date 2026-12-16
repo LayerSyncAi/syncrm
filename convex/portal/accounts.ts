@@ -27,6 +27,7 @@ import {
   escapeHtml,
   renderEmailShell,
 } from "../emailLayout";
+import { siteUrl as getSiteUrl } from "../lib/siteUrl";
 
 const portalKindValidator = v.union(v.literal("landlord"), v.literal("tenant"));
 type PortalKind = "landlord" | "tenant";
@@ -164,6 +165,12 @@ export const createInviteInternal = internalMutation({
   },
 });
 
+/**
+ * Each invite sets a new temporary password, so the one in any earlier email
+ * stops working. Say so, or people try the old one and can't get in.
+ */
+const REPLACES_EARLIER = "This replaces any earlier login emails we sent you.";
+
 /** Invite (or re-invite) a landlord or tenant to their portal. */
 export const invite = action({
   args: { contactId: v.id("contacts"), kind: portalKindValidator },
@@ -176,7 +183,7 @@ export const invite = action({
       passwordHash,
     });
 
-    const siteUrl = process.env.SITE_URL || "http://localhost:3000";
+    const siteUrl = getSiteUrl();
     const loginUrl = `${siteUrl}/login`;
     const { accent, tint } = ACCENTS.blue;
     const what =
@@ -192,13 +199,14 @@ export const invite = action({
         { label: "Temporary password", value: escapeHtml(password) },
       ]) +
       emailButton({ href: loginUrl, label: "Sign in", accentColor: accent }) +
-      emailText("You will be asked to choose your own password when you first sign in.");
+      emailText("You will be asked to choose your own password when you first sign in.") +
+      emailText(REPLACES_EARLIER);
     const sent = await sendEmail(
       {
         to: result.email,
         subject: `Your ${result.orgName} portal login`,
         html: renderEmailShell({ accentColor: accent, preheader: "Your portal login", content }),
-        text: `${result.orgName} has set up a portal login for you.\n\nSign in at ${loginUrl}\nEmail: ${result.email}\nTemporary password: ${password}\n\nYou will be asked to choose your own password when you first sign in.`,
+        text: `${result.orgName} has set up a portal login for you.\n\nSign in at ${loginUrl}\nEmail: ${result.email}\nTemporary password: ${password}\n\nYou will be asked to choose your own password when you first sign in.\n\n${REPLACES_EARLIER}`,
       },
       ctx,
       { kind: "portal_invite", relatedType: "contact", relatedId: args.contactId }

@@ -19,6 +19,7 @@ import {
   ACCENTS,
   EMAIL_FONT,
 } from "./emailLayout";
+import { siteUrl as getSiteUrl } from "./lib/siteUrl";
 
 // =====================
 // Formatting helpers
@@ -426,7 +427,7 @@ export const processPreReminders = internalAction({
       const leadText = leadName ? ` Lead: ${leadName}.` : "";
 
       const { accent, tint } = ACCENTS.blue;
-      const siteUrl = process.env.SITE_URL || "http://localhost:3000";
+      const siteUrl = getSiteUrl();
       const tasksUrl = `${siteUrl}/app/tasks`;
       const safeTitle = escapeHtml(activity.title);
 
@@ -530,7 +531,7 @@ export const processOverdueReminders = internalAction({
       const leadText = leadName ? ` Lead: ${leadName}.` : "";
 
       const { accent, tint } = ACCENTS.red;
-      const siteUrl = process.env.SITE_URL || "http://localhost:3000";
+      const siteUrl = getSiteUrl();
       const tasksUrl = `${siteUrl}/app/tasks`;
       const safeTitle = escapeHtml(activity.title);
 
@@ -667,7 +668,7 @@ export const processDailyDigests = internalAction({
       const dateLabel = formatDate(dayStart + 12 * 60 * 60 * 1000, timezone);
 
       const { accent, tint } = ACCENTS.blue;
-      const siteUrl = process.env.SITE_URL || "http://localhost:3000";
+      const siteUrl = getSiteUrl();
       const tasksUrl = `${siteUrl}/app/tasks`;
 
       const todoCount = sorted.filter((a) => a.status === "todo").length;

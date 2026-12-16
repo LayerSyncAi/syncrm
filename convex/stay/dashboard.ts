@@ -89,6 +89,14 @@ async function figures(ctx: QueryCtx, access: StayAccess) {
       .collect();
     openMaintenance += rows.filter((m) => access.seesAll || spIds.has(m.stayPropertyId)).length;
   }
+  // Repairs over a landlord's threshold still waiting for their approval,
+  // including jobs already marked done (their cost is held back until then).
+  const pendingApprovals = (
+    await ctx.db
+      .query("stayMaintenance")
+      .withIndex("by_org_approval", (q) => q.eq("orgId", access.orgId).eq("landlordApproval.status", "pending"))
+      .collect()
+  ).filter((m) => access.seesAll || spIds.has(m.stayPropertyId)).length;
 
   return {
     today,
@@ -103,6 +111,7 @@ async function figures(ctx: QueryCtx, access: StayAccess) {
     occupancyPct: units ? Math.round(((occupied + notice) / units) * 100) : 0,
     expiring,
     openMaintenance,
+    pendingApprovals,
     inspectionsDue,
     propertyCount: sps.length,
   };
@@ -133,6 +142,7 @@ export const summary = query({
         ...label(l),
       })),
       openMaintenance: f.openMaintenance,
+      pendingApprovals: f.pendingApprovals,
       inspectionsDue: f.inspectionsDue,
       propertyCount: f.propertyCount,
       isDirector: access.isDirector,

@@ -17,6 +17,7 @@ import {
   escapeHtml,
   renderEmailShell,
 } from "../emailLayout";
+import { siteUrl as getSiteUrl } from "../lib/siteUrl";
 
 export const reportEmailDetails = internalQuery({
   args: { reportId: v.id("worthReports"), byUserId: v.id("users") },
@@ -110,7 +111,7 @@ export const sendDueAlert = internalAction({
     state: v.union(v.literal("due_soon"), v.literal("overdue")),
   },
   handler: async (ctx, args) => {
-    const siteUrl = process.env.SITE_URL || "http://localhost:3000";
+    const siteUrl = getSiteUrl();
     const url = `${siteUrl}/app/worth/jobs/${args.jobId}`;
     const overdue = args.state === "overdue";
     const { accent, tint } = overdue ? ACCENTS.red : ACCENTS.amber;

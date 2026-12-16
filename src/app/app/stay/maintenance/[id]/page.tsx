@@ -105,7 +105,20 @@ export default function MaintenanceDetailPage() {
                 key={s.value}
                 variant={req.status === s.value ? "primary" : "secondary"}
                 disabled={busy}
-                onClick={() => run(() => setStatus({ id, status: s.value as MaintenanceStatus }))}
+                onClick={() => {
+                  const closingPending = s.value === "done" && approval?.status === "pending";
+                  if (
+                    closingPending &&
+                    !window.confirm(
+                      "The landlord hasn't approved this repair yet. Its cost stays off their statement and can't be paid from trust until they do. Mark the job done anyway?"
+                    )
+                  ) {
+                    return;
+                  }
+                  run(() =>
+                    setStatus({ id, status: s.value as MaintenanceStatus, closeWithPendingApproval: closingPending || undefined })
+                  );
+                }}
               >
                 {s.label}
               </Button>
@@ -152,7 +165,15 @@ export default function MaintenanceDetailPage() {
             <p className="text-sm">
               Recorded: <strong>{formatMoney(req.cost, req.currency)}</strong>
               {req.expense?.supplier ? ` to ${req.expense.supplier}` : ""}
-              {req.expense ? (req.expense.rechargeToLandlord ? ". Recharged to the landlord." : ". Not recharged.") : ""}
+              {req.expense
+                ? !req.expense.rechargeToLandlord
+                  ? ". Not recharged."
+                  : approval?.status === "pending"
+                    ? ". Recharged to the landlord once they approve it."
+                    : approval?.status === "declined"
+                      ? ". Not charged to the landlord: they declined it."
+                      : ". Recharged to the landlord."
+                : ""}
             </p>
           )}
           <div className="grid gap-3 sm:grid-cols-2">

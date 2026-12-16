@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { AuthLayout, RequiredLabel } from "@/components/auth/auth-layout";
 import { brand } from "@/config/brand";
 import { markActiveNow } from "@/hooks/useIdleSignOut";
+import { signInErrorMessage } from "@/lib/signInErrorMessage";
 
 type SubmitState = "idle" | "submitting" | "success";
 
@@ -107,20 +108,9 @@ export default function LoginPage() {
     } catch (err) {
       console.error("[LoginPage] Auth error:", err);
 
-      let errorMessage: string;
-      if (err instanceof Error) {
-        const message = err.message.toLowerCase();
-        errorMessage = "Invalid email or password";
-        if (
-          !message.includes("invalid") &&
-          !message.includes("password") &&
-          !message.includes("credentials")
-        ) {
-          console.warn("[LoginPage] Unexpected sign-in error:", err.message);
-        }
-      } else {
-        errorMessage = "Invalid email or password";
-      }
+      // The server's sign-in error codes become plain words (wrong password,
+      // too many tries, login switched off, server unreachable).
+      const errorMessage = signInErrorMessage(err, brand.name);
 
       setError(errorMessage);
       authToasts.loginFailed(errorMessage);

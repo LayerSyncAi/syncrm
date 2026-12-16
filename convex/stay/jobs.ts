@@ -30,12 +30,13 @@ import {
 import { agencyOf, chainAccount, getSettings, leaseChain, leaseLabels, userLabel } from "./shared";
 import { insertCharge } from "./money";
 import { expiryEmail, invoiceEmail, queueEmail, reminderEmail } from "./emails";
+import { siteUrl as getSiteUrl } from "../lib/siteUrl";
 
 const LEASE_BATCH = 100;
 const CHARGE_BATCH = 200;
 
 function appUrl(path: string): string {
-  const base = (process.env.SITE_URL || "http://localhost:3000").replace(/\/$/, "");
+  const base = getSiteUrl();
   return `${base}${path}`;
 }
 

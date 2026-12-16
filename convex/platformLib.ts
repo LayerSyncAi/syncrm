@@ -32,6 +32,7 @@ export const PURGE_TABLE_ORDER = [
   "finLines",
   "finAccountMonths",
   "finReconciliations",
+  "finSupplierPayments",
   "finTransactions",
   "finPayouts",
   "finInvoices",

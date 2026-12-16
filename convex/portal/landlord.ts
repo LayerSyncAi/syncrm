@@ -16,7 +16,8 @@ import { statementForProperties } from "../stay/statements";
 import { landlordStatementFor } from "../finance/trust";
 import { financeOn } from "../finance/core";
 import { METHOD_LABELS } from "../stay/validators";
-import { agencyOf } from "../stay/shared";
+import { agencyOf, todayForOrg } from "../stay/shared";
+import { arrearsByCurrency } from "../stay/ledger";
 import { notifyUsers } from "../lib/notify";
 import { recordAudit } from "../logs";
 
@@ -25,10 +26,6 @@ type Money = Partial<Record<Currency, number>>;
 
 function add(m: Money, currency: Currency, amount: number) {
   m[currency] = (m[currency] ?? 0) + amount;
-}
-
-function todayIso(): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Harare" }).format(new Date());
 }
 
 async function myProperties(ctx: QueryCtx | MutationCtx, access: PortalAccess) {
@@ -52,19 +49,29 @@ async function propertyTitle(ctx: QueryCtx, sp: Doc<"stayProperties">) {
   return { title: prop?.title ?? "Property", location: prop?.location ?? "" };
 }
 
-/** Dashboard: collected this month, arrears, occupancy, open repairs. */
+/**
+ * Dashboard: collected this month, arrears, occupancy, open repairs.
+ *
+ * The money figures come from the same place as the rest of the portal and
+ * the staff screens, so a landlord never sees two numbers for one thing:
+ * - Collected: with SyncFinance on, rent received on this month's Finance
+ *   statement (the Statements tab); with it off, rent paid in Sync Stay.
+ * - Arrears: the staff Arrears page's rule (stay/ledger isOverdue), over
+ *   every lease that names this landlord, in the agency's time zone.
+ */
 export const home = query({
   args: {},
   handler: async (ctx) => {
     const access = await requirePortal(ctx, "landlord");
-    const today = todayIso();
-    const monthStart = `${today.slice(0, 7)}-01`;
-    const collected: Money = {};
-    const arrears: Money = {};
+    const today = await todayForOrg(ctx, access.orgId);
+    const month = today.slice(0, 7);
+    const monthStart = `${month}-01`;
+    let collected: Money = {};
     let units = 0;
     let occupied = 0;
     let openRepairs = 0;
     const props = await myProperties(ctx, access);
+    const useFinance = financeOn(access.org);
     for (const sp of props) {
       const unitRows = await ctx.db
         .query("stayUnits")
@@ -72,27 +79,20 @@ export const home = query({
         .take(500);
       units += unitRows.length;
       occupied += unitRows.filter((u) => u.status !== "vacant").length;
-      const leases = await ctx.db
-        .query("stayLeases")
-        .withIndex("by_stay_property", (q) => q.eq("stayPropertyId", sp._id))
-        .take(500);
-      for (const lease of leases) {
-        const payments = await ctx.db
-          .query("stayPayments")
-          .withIndex("by_lease", (q) => q.eq("leaseId", lease._id))
+      if (!useFinance) {
+        const leases = await ctx.db
+          .query("stayLeases")
+          .withIndex("by_stay_property", (q) => q.eq("stayPropertyId", sp._id))
           .take(500);
-        for (const p of payments) {
-          if (p.purpose === "rent" && !p.reversedAt && p.paidOn >= monthStart && p.paidOn <= today) {
-            add(collected, p.currency, p.amount);
-          }
-        }
-        const charges = await ctx.db
-          .query("stayCharges")
-          .withIndex("by_lease", (q) => q.eq("leaseId", lease._id))
-          .take(500);
-        for (const c of charges) {
-          if ((c.status === "unpaid" || c.status === "part_paid") && c.dueDate < today) {
-            add(arrears, c.currency, c.amount - c.amountPaid);
+        for (const lease of leases) {
+          const payments = await ctx.db
+            .query("stayPayments")
+            .withIndex("by_lease", (q) => q.eq("leaseId", lease._id))
+            .take(500);
+          for (const p of payments) {
+            if (p.purpose === "rent" && !p.reversedAt && p.paidOn >= monthStart && p.paidOn <= today) {
+              add(collected, p.currency, p.amount);
+            }
           }
         }
       }
@@ -102,6 +102,33 @@ export const home = query({
         .take(500);
       openRepairs += requests.filter((r) => r.status !== "done").length;
     }
+
+    if (useFinance) {
+      const st = await landlordStatementFor(ctx, access.org, access.contactId, month);
+      collected = {};
+      for (const section of st.sections) {
+        if (section.totals.received) add(collected, section.currency as Currency, section.totals.received);
+      }
+    }
+
+    const leases = (
+      await ctx.db
+        .query("stayLeases")
+        .withIndex("by_landlord", (q) => q.eq("landlordContactId", access.contactId))
+        .take(1000)
+    ).filter((l) => l.orgId === access.orgId);
+    const charges = (
+      await Promise.all(
+        leases.map((l) =>
+          ctx.db
+            .query("stayCharges")
+            .withIndex("by_lease", (q) => q.eq("leaseId", l._id))
+            .take(1000)
+        )
+      )
+    ).flat();
+    const arrears: Money = arrearsByCurrency(charges, today);
+
     return { properties: props.length, units, occupied, collected, arrears, openRepairs };
   },
 });
