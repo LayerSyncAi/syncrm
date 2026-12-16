@@ -1,0 +1,63 @@
+# What EAS Build uploads for the mobile app (mobile/).
+# This file replaces .gitignore for EAS uploads, so the ignore rules from
+# both .gitignore files are repeated below.
+#
+# The app needs: mobile/, src/ (shared helpers through the @/ alias) and
+# convex/ (generated API types and shared backend helpers).
+# Everything else is the website or tooling, and only slows the upload.
+
+# --- Website and tooling the app does not use ---
+/public/
+/docs/
+/scripts/
+/.agents/
+/.claude/
+/.impeccable/
+/.github/
+/src/app/
+/*.pdf
+/USER_GUIDE.md
+/FEATURES.md
+/ROADMAP.md
+/mobile/store/
+
+# --- From .gitignore ---
+node_modules/
+/.pnp
+.pnp.*
+.yarn/*
+/coverage
+/.next/
+/out/
+/build
+.DS_Store
+*.pem
+.env*
+!.env.example
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+/.sw-out
+__pycache__/
+*.pyc
+
+# --- From mobile/.gitignore ---
+.expo/
+mobile/dist/
+mobile/web-build/
+expo-env.d.ts
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+/mobile/ios
+/mobile/android
+google-services.json
+*firebase-adminsdk*.json
