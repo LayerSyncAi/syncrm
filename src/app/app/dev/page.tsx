@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "convex/react";
-import { Building2, Grid3x3, HandCoins, Plus, Send } from "lucide-react";
+import { Building2, Grid3x3, HandCoins, ListChecks, Plus, Send } from "lucide-react";
 import { api } from "../../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { ListSkeleton } from "@/components/ui/list-skeleton";
@@ -19,18 +19,28 @@ import { DevelopmentCard } from "@/components/dev/development-card";
 export default function DevDashboardPage() {
   const router = useRouter();
   const summary = useQuery(api.dev.dashboard.summary);
-  const devs = useQuery(api.dev.sales.listDevelopments);
+  const devs = useQuery(api.dev.sales.listDevelopments, {});
   const hub = useQuery(api.hub.getContext);
   const [creating, setCreating] = React.useState(false);
 
   if (summary === undefined || devs === undefined || hub === undefined) return <ListSkeleton />;
   const { canManage, financeOn } = summary.role;
   const active = devs.filter((d) => d.isActive);
-  const newButton = canManage && (
-    <Button className="h-11 gap-2 px-5" onClick={() => setCreating(true)}>
-      <Plus className="h-4 w-4" />
-      New development
-    </Button>
+  const newButton = (
+    <>
+      <Link href="/app/dev/plans">
+        <Button variant="secondary" className="h-11 gap-2 px-5">
+          <ListChecks className="h-4 w-4" />
+          Payment plans
+        </Button>
+      </Link>
+      {canManage && (
+        <Button className="h-11 gap-2 px-5" onClick={() => setCreating(true)}>
+          <Plus className="h-4 w-4" />
+          New development
+        </Button>
+      )}
+    </>
   );
   const modal = creating && (
     <DevelopmentModal dev={null} financeOn={financeOn} onClose={() => setCreating(false)} onCreated={(id) => router.push(`/app/dev/developments/${id}?add=1`)} />

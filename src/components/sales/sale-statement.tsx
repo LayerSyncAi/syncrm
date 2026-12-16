@@ -16,7 +16,7 @@ import { getErrorMessage } from "@/lib/errors";
 import { Facts, Section, StatTile, StayPageHeader } from "@/components/stay/page-header";
 import { useFinancePdf } from "@/components/finance/use-pdf";
 import { PLAN_STATUS_LABELS, dateLabel, methodLabel, money, type FinCurrency } from "@/lib/finance/format";
-import { CancelSaleModal, ReversePaymentModal, StandMoneyModal } from "./modals";
+import { CancelSaleModal, ReverseInterestModal, ReversePaymentModal, StandMoneyModal } from "./modals";
 import { ModuleHint, useSalesFinance } from "./shared";
 
 const STATUS_VARIANT: Record<string, "success" | "warning" | "info" | "danger"> = {
@@ -40,6 +40,7 @@ export function SaleStatement({ saleId, basePath, backLabel, module }: { saleId:
   const [cancelling, setCancelling] = React.useState(false);
   const [reversing, setReversing] = React.useState<{ _id: string; number: string; amount: number; date: string } | null>(null);
   const [emailing, setEmailing] = React.useState(false);
+  const [takingOff, setTakingOff] = React.useState<PlanRowView | null>(null);
 
   if (d === undefined || (d && loading)) return <ListSkeleton />;
   if (!d) {
@@ -73,8 +74,12 @@ export function SaleStatement({ saleId, basePath, backLabel, module }: { saleId:
       facts: [
         ["Development", d.development.name],
         ["Stand", d.stand.standNumber],
+        ...(d.plan ? ([["Plan", d.plan.name]] as Array<[string, string]>) : []),
+        ...(d.agentName ? ([["Agent", d.agentName]] as Array<[string, string]>) : []),
         ["Price", money(d.stand.price, c)],
         ["Deposit", money(d.stand.deposit, c)],
+        ...(d.planInterest > 0 ? ([["Plan interest", money(d.planInterest, c)]] as Array<[string, string]>) : []),
+        ...(d.fees > 0 ? ([["Fees", money(d.fees, c)]] as Array<[string, string]>) : []),
         ...(d.interest > 0 ? ([["Interest charged", money(d.interest, c)]] as Array<[string, string]>) : []),
         ...(d.nextDueDate ? ([["Next payment", `${money(d.nextDueAmount ?? 0, c)} on ${dateLabel(d.nextDueDate)}`]] as Array<[string, string]>) : []),
       ],
@@ -82,7 +87,13 @@ export function SaleStatement({ saleId, basePath, backLabel, module }: { saleId:
         {
           title: "Payment plan",
           head: ["Due", "Item", "Amount", "Paid", "Status"],
-          body: d.rows.map((r) => [dateLabel(r.dueDate), r.label, money(r.amount, c), money(r.paid, c), PLAN_STATUS_LABELS[r.status] ?? r.status]),
+          body: d.rows.map((r) => [
+            dateLabel(r.dueDate),
+            r.interest ? `${r.label} (capital ${money(r.amount - r.interest, c)}, interest ${money(r.interest, c)})` : r.kind === "fee" ? `${r.label} (fee)` : r.label,
+            money(r.amount, c),
+            money(r.paid, c),
+            PLAN_STATUS_LABELS[r.status] ?? r.status,
+          ]),
           alignRight: [2, 3],
         },
         {
@@ -187,17 +198,54 @@ export function SaleStatement({ saleId, basePath, backLabel, module }: { saleId:
             { label: "Development", value: d.development.name },
             { label: "Developer", value: d.development.developerName },
             { label: "Stand", value: d.stand.standNumber },
+            { label: "Plan", value: d.plan ? d.plan.name : "No saved plan" },
+            { label: "Agent", value: d.agentName },
             { label: "Price", value: money(d.stand.price, c) },
             { label: "Deposit", value: money(d.stand.deposit, c) },
-            { label: "Interest charged", value: d.interest > 0 ? money(d.interest, c) : `None${d.development.interestPctPerMonth ? ` (${d.development.interestPctPerMonth}% a month on overdue)` : ""}` },
+            ...(d.planInterest > 0 ? [{ label: "Plan interest", value: money(d.planInterest, c) }] : []),
+            ...(d.fees > 0 ? [{ label: "Fees", value: money(d.fees, c) }] : []),
+            { label: "Late-payment interest", value: d.interest > 0 ? money(d.interest, c) : `None${d.development.interestPctPerMonth ? ` (${d.development.interestPctPerMonth}% a month on overdue)` : ""}` },
             { label: "Money held by", value: d.development.moneyHeldBy === "developer" ? "The developer" : "Us, in trust, for the developer" },
           ]}
         />
       </Section>
 
       <Section title="Payment plan">
-        <PlanTable rows={d.rows} currency={c} />
+        <PlanTable rows={d.rows} currency={c} onTakeOff={canManage && d.stand.status !== "cancelled" ? setTakingOff : undefined} />
       </Section>
+
+      {d.milestones.length > 0 && (
+        <Section title="Milestones">
+          <ul className="space-y-2">
+            {d.milestones.map((m) => (
+              <li key={`${m.label}-${m.pct}`} className="flex items-center justify-between gap-3 text-sm">
+                <span>
+                  {m.label} <span className="text-text-muted">at {m.pct}% paid</span>
+                </span>
+                <Badge variant={m.reached ? "success" : "neutral"}>{m.reached ? "Reached" : "Not reached"}</Badge>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {d.interestReversals.length > 0 && (
+        <Section title="Interest taken off">
+          <ul className="space-y-2 text-sm">
+            {d.interestReversals.map((r) => (
+              <li key={`${r.at}-${r.label}`} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                <div className="min-w-0">
+                  <p>{r.label}</p>
+                  <p className="text-xs text-text-muted">
+                    Taken off on {dateLabel(new Date(r.at).toISOString().slice(0, 10))}: {r.reason}
+                  </p>
+                </div>
+                <span className="whitespace-nowrap text-text-muted line-through">{money(r.amount, c)}</span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
 
       <Section title="Payments received">
         {d.payments.length === 0 && d.refunds.length === 0 && d.stand.openingPaid <= 0 ? (
@@ -286,18 +334,44 @@ export function SaleStatement({ saleId, basePath, backLabel, module }: { saleId:
         />
       )}
       {reversing && <ReversePaymentModal payment={reversing} currency={c} onClose={() => setReversing(null)} />}
+      {takingOff && <ReverseInterestModal standId={saleId} row={takingOff} currency={c} onClose={() => setTakingOff(null)} />}
     </div>
   );
 }
 
-function PlanTable({
-  rows,
-  currency,
-}: {
-  rows: Array<{ dueDate: string; label: string; amount: number; paid: number; status: string }>;
-  currency: FinCurrency;
-}) {
+type PlanRowView = { dueDate: string; label: string; amount: number; paid: number; status: string; kind?: string; interest?: number };
+
+/** The row's name, with what kind of row it is when that is not a plan instalment. */
+function RowLabel({ r }: { r: PlanRowView }) {
+  return (
+    <>
+      {r.label}
+      {r.kind === "fee" && (
+        <Badge variant="neutral" className="ml-2">
+          Fee
+        </Badge>
+      )}
+      {r.kind === "interest" && (
+        <Badge variant="warning" className="ml-2">
+          Late interest
+        </Badge>
+      )}
+    </>
+  );
+}
+
+function PlanTable({ rows, currency, onTakeOff }: { rows: PlanRowView[]; currency: FinCurrency; onTakeOff?: (r: PlanRowView) => void }) {
   if (!rows.length) return <p className="text-sm text-text-muted">No plan rows.</p>;
+  const split = (r: PlanRowView) =>
+    r.interest ? `Capital ${money(r.amount - r.interest, currency)} + interest ${money(r.interest, currency)}` : null;
+  const takeOff = (r: PlanRowView) =>
+    onTakeOff && r.kind === "interest" ? (
+      <Button variant="ghost" size="sm" className="gap-1" onClick={() => onTakeOff(r)}>
+        <Undo2 className="h-3.5 w-3.5" />
+        Take off
+      </Button>
+    ) : null;
+  const anyAction = rows.some((r) => takeOff(r) !== null);
   return (
     <>
       <div className="hidden md:block">
@@ -309,18 +383,25 @@ function PlanTable({
               <TableHead className="text-right">Amount</TableHead>
               <TableHead className="text-right">Paid</TableHead>
               <TableHead>Status</TableHead>
+              {anyAction && <TableHead />}
             </tr>
           </thead>
           <tbody>
             {rows.map((r, i) => (
               <TableRow key={i}>
                 <TableCell className="whitespace-nowrap">{dateLabel(r.dueDate)}</TableCell>
-                <TableCell>{r.label}</TableCell>
-                <TableCell className="text-right whitespace-nowrap">{money(r.amount, currency)}</TableCell>
+                <TableCell>
+                  <RowLabel r={r} />
+                </TableCell>
+                <TableCell className="text-right whitespace-nowrap">
+                  {money(r.amount, currency)}
+                  {split(r) && <div className="text-xs text-text-muted">{split(r)}</div>}
+                </TableCell>
                 <TableCell className="text-right whitespace-nowrap">{money(r.paid, currency)}</TableCell>
                 <TableCell>
                   <Badge variant={STATUS_VARIANT[r.status] ?? "info"}>{PLAN_STATUS_LABELS[r.status] ?? r.status}</Badge>
                 </TableCell>
+                {anyAction && <TableCell className="text-right whitespace-nowrap">{takeOff(r)}</TableCell>}
               </TableRow>
             ))}
           </tbody>
@@ -328,17 +409,23 @@ function PlanTable({
       </div>
       <div className="space-y-2 md:hidden">
         {rows.map((r, i) => (
-          <div key={i} className="flex items-center justify-between gap-2 rounded-[10px] border border-border p-3 text-sm">
-            <div>
-              <p className="font-medium">{r.label}</p>
-              <p className="text-xs text-text-muted">
-                {dateLabel(r.dueDate)} · paid {money(r.paid, currency)}
-              </p>
+          <div key={i} className="rounded-[10px] border border-border p-3 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-medium">
+                  <RowLabel r={r} />
+                </p>
+                <p className="text-xs text-text-muted">
+                  {dateLabel(r.dueDate)} · paid {money(r.paid, currency)}
+                </p>
+                {split(r) && <p className="text-xs text-text-muted">{split(r)}</p>}
+              </div>
+              <div className="text-right">
+                <p>{money(r.amount, currency)}</p>
+                <Badge variant={STATUS_VARIANT[r.status] ?? "info"}>{PLAN_STATUS_LABELS[r.status] ?? r.status}</Badge>
+              </div>
             </div>
-            <div className="text-right">
-              <p>{money(r.amount, currency)}</p>
-              <Badge variant={STATUS_VARIANT[r.status] ?? "info"}>{PLAN_STATUS_LABELS[r.status] ?? r.status}</Badge>
-            </div>
+            {takeOff(r) && <div className="mt-2 flex justify-end">{takeOff(r)}</div>}
           </div>
         ))}
       </div>

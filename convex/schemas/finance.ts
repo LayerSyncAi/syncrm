@@ -23,6 +23,7 @@
  */
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
+import { devPhase, devPlanTerms, devStandType } from "./devShared";
 
 export const finCurrency = v.union(v.literal("USD"), v.literal("ZiG"));
 
@@ -303,6 +304,21 @@ export const financeTables = {
     interestPctPerMonth: v.optional(v.number()),
     currency: finCurrency,
     isActive: v.boolean(),
+    // SyncDev set-up (4.1): phases, stand types and how they are priced.
+    phases: v.optional(v.array(devPhase)),
+    standTypes: v.optional(v.array(devStandType)),
+    vatInclusive: v.optional(v.boolean()),
+    servicing: v.optional(v.string()),
+    titleStatus: v.optional(v.string()),
+    // The payment plan the Sell form starts on (1.1).
+    defaultPlanId: v.optional(v.id("devPlans")),
+    // Who to ask about availability, and when someone last did (2.4).
+    developerPhone: v.optional(v.string()),
+    availabilityConfirmedAt: v.optional(v.number()),
+    availabilityConfirmedByUserId: v.optional(v.id("users")),
+    availabilityStaleHours: v.optional(v.number()),
+    // Archived: hidden from lists, kept with its sales (5.3).
+    archivedAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_org", ["orgId"]),
@@ -326,8 +342,20 @@ export const financeTables = {
         dueDate: v.string(),
         amount: v.number(),
         label: v.string(),
-        kind: v.optional(v.union(v.literal("plan"), v.literal("interest"))),
+        // plan: price (and plan interest); fee: a once-off fee; interest:
+        // late-payment interest charged on overdue amounts.
+        kind: v.optional(v.union(v.literal("plan"), v.literal("interest"), v.literal("fee"))),
+        // The interest part of a plan row on an interest-bearing plan (1.3).
+        interest: v.optional(v.number()),
       })
+    ),
+    // The payment plan as signed (1.2), and the agent who sold it (3.1).
+    plan: v.optional(devPlanTerms),
+    planId: v.optional(v.id("devPlans")),
+    agentUserId: v.optional(v.id("users")),
+    // Late-payment interest taken off again, with the reason (1.4).
+    interestReversals: v.optional(
+      v.array(v.object({ dueDate: v.string(), amount: v.number(), label: v.string(), reason: v.string(), byUserId: v.id("users"), at: v.number() }))
     ),
     // Months ("YYYY-MM") interest was already charged for.
     interestMonths: v.optional(v.array(v.string())),

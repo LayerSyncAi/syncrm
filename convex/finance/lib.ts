@@ -125,7 +125,7 @@ export function invoiceStatus(total: number, paid: number): "unpaid" | "part_pai
 
 // ── Stand payment plans ──────────────────────────────────────────────
 
-export type PlanRow = { dueDate: string; amount: number; label: string; kind?: "plan" | "interest" };
+export type PlanRow = { dueDate: string; amount: number; label: string; kind?: "plan" | "interest" | "fee"; interest?: number };
 
 export type PlanState = {
   paidToDate: number;

@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "convex/react";
-import { Building2, Plus } from "lucide-react";
+import { Building2, ListChecks, Plus } from "lucide-react";
 import { api } from "../../../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +17,7 @@ import { DevelopmentCard } from "@/components/dev/development-card";
 export default function DevDevelopmentsPage() {
   const router = useRouter();
   const summary = useQuery(api.dev.dashboard.summary);
-  const devs = useQuery(api.dev.sales.listDevelopments);
+  const devs = useQuery(api.dev.sales.listDevelopments, {});
   const [search, setSearch] = React.useState("");
   const [creating, setCreating] = React.useState(false);
 
@@ -34,12 +35,20 @@ export default function DevDevelopmentsPage() {
         title="Developments"
         description="Tap a development to see its stands, reserve and sell."
         actions={
-          canManage && (
-            <Button className="h-11 gap-2 px-5" onClick={() => setCreating(true)}>
-              <Plus className="h-4 w-4" />
-              New development
-            </Button>
-          )
+          <>
+            <Link href="/app/dev/plans">
+              <Button variant="secondary" className="h-11 gap-2 px-5">
+                <ListChecks className="h-4 w-4" />
+                Payment plans
+              </Button>
+            </Link>
+            {canManage && (
+              <Button className="h-11 gap-2 px-5" onClick={() => setCreating(true)}>
+                <Plus className="h-4 w-4" />
+                New development
+              </Button>
+            )}
+          </>
         }
       />
 

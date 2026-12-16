@@ -12,7 +12,9 @@
  *  - Without it, SyncDev records the payment itself (devPayments). Finance
  *    can bring those in later (finance/posting:bringInDevPayments).
  *
- * Interest is optional per development and only charged when staff run it.
+ * Late-payment interest is set per development or on the sale's payment
+ * plan. Staff charge it, or the daily job does once a month when the plan
+ * says so (1.4).
  */
 import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation, query, MutationCtx, QueryCtx } from "../_generated/server";
@@ -28,8 +30,12 @@ import { standStatementDocument } from "../finance/documents";
 import { postFullyPaidCommission, postStandReceipt, postStandRefund } from "../finance/posting";
 import { queueMessage } from "../notify/send";
 import { orgModules } from "../lib/modules";
-import { SalesAccess, devAudit, getDevelopment, requireManage, requireSales } from "./access";
-import { effectiveStatus } from "./lib";
+import { recordAudit } from "../logs";
+import { SalesAccess, canSeeSale, devAudit, getDevelopment, requireManage, requireSales } from "./access";
+import { availabilityStale, effectiveStatus, isExternal } from "./lib";
+import { capitalOf, milestonesReached, overdueBeyondGrace, type PlanTerms } from "./planLib";
+import { logStandEvent } from "./events";
+import { userLabel } from "../stay/shared";
 
 type Ctx = QueryCtx | MutationCtx;
 
@@ -86,6 +92,12 @@ async function moneyOn(ctx: Ctx, standId: Id<"finStands">) {
   return { payments, refunds, received, refunded };
 }
 
+/** Capital paid so far: money allocated oldest row first, less plan interest and fees. */
+function capitalPaid(schedule: Doc<"finStands">["schedule"], paid: number): number {
+  const rows = planState(schedule, paid, "9999-12-31").rows;
+  return round2(rows.reduce((a, r) => a + (r.kind === "fee" || r.kind === "interest" ? 0 : r.interest ? (r.paid * (r.amount - r.interest)) / r.amount : r.paid), 0));
+}
+
 /** A cancelled sale owes nothing: no balance, nothing overdue, nothing next. */
 function cancelledState<T extends { balance: number; overdue: number; nextDueDate?: string; nextDueAmount?: number }>(status: string, st: T): T {
   return status === "cancelled" ? { ...st, balance: 0, overdue: 0, nextDueDate: undefined, nextDueAmount: undefined } : st;
@@ -125,6 +137,11 @@ const developmentArgs = {
   commissionTiming: v.optional(v.union(v.literal("each_payment"), v.literal("fully_paid"))),
   interestPctPerMonth: v.optional(v.number()),
   currency: finCurrency,
+  developerPhone: v.optional(v.string()),
+  vatInclusive: v.optional(v.boolean()),
+  servicing: v.optional(v.string()),
+  titleStatus: v.optional(v.string()),
+  availabilityStaleHours: v.optional(v.number()),
 };
 
 type DevelopmentInput = {
@@ -139,6 +156,11 @@ type DevelopmentInput = {
   commissionTiming?: "each_payment" | "fully_paid";
   interestPctPerMonth?: number;
   currency: "USD" | "ZiG";
+  developerPhone?: string;
+  vatInclusive?: boolean;
+  servicing?: string;
+  titleStatus?: string;
+  availabilityStaleHours?: number;
 };
 
 function cleanDevelopment(a: DevelopmentInput, org: Doc<"organizations">) {
@@ -148,6 +170,9 @@ function cleanDevelopment(a: DevelopmentInput, org: Doc<"organizations">) {
   if (!(commissionPct >= 0 && commissionPct <= 100)) throw new ConvexError("Commission must be between 0 and 100%");
   if (a.interestPctPerMonth !== undefined && !(a.interestPctPerMonth >= 0 && a.interestPctPerMonth <= 20)) {
     throw new ConvexError("Interest must be between 0 and 20% a month");
+  }
+  if (a.availabilityStaleHours !== undefined && !(a.availabilityStaleHours >= 1 && a.availabilityStaleHours <= 24 * 14)) {
+    throw new ConvexError("Availability can go out of date after 1 hour to 14 days");
   }
   return {
     name,
@@ -161,6 +186,11 @@ function cleanDevelopment(a: DevelopmentInput, org: Doc<"organizations">) {
     commissionTiming: a.commissionTiming ?? ("each_payment" as const),
     interestPctPerMonth: a.interestPctPerMonth || undefined,
     currency: a.currency,
+    developerPhone: a.developerPhone?.trim() || undefined,
+    vatInclusive: a.vatInclusive,
+    servicing: a.servicing?.trim() || undefined,
+    titleStatus: a.titleStatus?.trim() || undefined,
+    availabilityStaleHours: a.availabilityStaleHours,
   };
 }
 
@@ -199,16 +229,62 @@ export const updateDevelopment = mutation({
   },
 });
 
+/**
+ * Archive a development (5.3): it leaves the lists and keeps its sales.
+ * Delete is only for one with no sales at all, cancelled ones included.
+ */
+export const archiveDevelopment = mutation({
+  args: { developmentId: v.id("finDevelopments"), archived: v.boolean() },
+  handler: async (ctx, args) => {
+    const access = await requireSales(ctx);
+    requireManage(access);
+    const d = await getDevelopment(ctx, access.orgId, args.developmentId);
+    await ctx.db.patch(d._id, { archivedAt: args.archived ? Date.now() : undefined, isActive: args.archived ? false : d.isActive, updatedAt: Date.now() });
+    await devAudit(ctx, access, {
+      action: args.archived ? "dev.development_archive" : "dev.development_restore",
+      description: `${args.archived ? "Archived" : "Restored"} development ${d.name}`,
+      targetType: "finDevelopment",
+      targetId: d._id,
+    });
+  },
+});
+
+export const deleteDevelopment = mutation({
+  args: { developmentId: v.id("finDevelopments") },
+  handler: async (ctx, args) => {
+    const access = await requireSales(ctx);
+    requireManage(access);
+    const d = await getDevelopment(ctx, access.orgId, args.developmentId);
+    const sale = await ctx.db
+      .query("finStands")
+      .withIndex("by_development", (q) => q.eq("developmentId", d._id))
+      .first();
+    if (sale) throw new ConvexError("This development has sales. Archive it instead.");
+    const posted = (await ctx.db.query("finTransactions").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect()).some((t) => t.developmentId === d._id);
+    if (posted) throw new ConvexError("This development has money recorded against it. Archive it instead.");
+    for (const st of await ctx.db.query("devStands").withIndex("by_development", (q) => q.eq("developmentId", d._id)).collect()) await ctx.db.delete(st._id);
+    for (const e of await ctx.db.query("devStandEvents").withIndex("by_development", (q) => q.eq("developmentId", d._id)).collect()) await ctx.db.delete(e._id);
+    for (const p of await ctx.db.query("devPlans").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect()) {
+      if (p.developmentIds.includes(d._id)) await ctx.db.patch(p._id, { developmentIds: p.developmentIds.filter((x) => x !== d._id) });
+    }
+    await ctx.db.delete(d._id);
+    await devAudit(ctx, access, { action: "dev.development_delete", description: `Deleted development ${d.name}`, targetType: "finDevelopment", targetId: d._id });
+  },
+});
+
 /** Developments with their inventory and money at a glance. */
 export const listDevelopments = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { includeArchived: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
     const access = await requireSales(ctx);
-    const devs = await ctx.db
-      .query("finDevelopments")
-      .withIndex("by_org", (q) => q.eq("orgId", access.orgId))
-      .collect();
+    const devs = (
+      await ctx.db
+        .query("finDevelopments")
+        .withIndex("by_org", (q) => q.eq("orgId", access.orgId))
+        .collect()
+    ).filter((d) => args.includeArchived || !d.archivedAt);
     const today = await todayForOrg(ctx, access.orgId);
+    const now = Date.now();
     const out = [];
     for (const d of devs) {
       const [sales, stands] = await Promise.all([
@@ -222,7 +298,11 @@ export const listDevelopments = query({
         // A reservation past its date counts as available, as on the grid.
         available: stands.filter((s) => effectiveStatus(s, today) === "available").length,
         reserved: stands.filter((s) => effectiveStatus(s, today) === "reserved").length,
+        // Stands other people have (2.1), counted apart from our sales.
+        others: stands.filter((s) => isExternal(effectiveStatus(s, today))).length,
         sold: live.length,
+        archived: !!d.archivedAt,
+        availabilityStale: availabilityStale(d.availabilityConfirmedAt, now, d.availabilityStaleHours ?? 24),
         contracted: round2(live.reduce((s, x) => s + x.price, 0)),
         collected: round2(live.reduce((s, x) => s + x.paidToDate, 0)),
         outstanding: round2(live.reduce((s, x) => s + x.balance, 0)),
@@ -251,9 +331,12 @@ export async function insertStand(
     buyerEmail?: string;
     buyerPhone?: string;
     price: number;
-    schedule: Array<{ dueDate: string; amount: number; label: string }>;
+    schedule: Array<{ dueDate: string; amount: number; label: string; kind?: "plan" | "fee" | "interest"; interest?: number }>;
     openingPaid?: number;
     importId?: Id<"finImports">;
+    plan?: PlanTerms;
+    planId?: Id<"devPlans">;
+    agentUserId?: Id<"users">;
   }
 ): Promise<Id<"finStands">> {
   const dev = await getDevelopment(ctx, access.orgId, args.developmentId);
@@ -266,7 +349,11 @@ export async function insertStand(
     if (!isValidDate(r.dueDate)) throw new ConvexError("Each instalment needs a valid due date");
     if (!(r.amount > 0)) throw new ConvexError("Each instalment needs an amount");
   }
-  const planTotal = round2(args.schedule.reduce((s, r) => s + r.amount, 0));
+  for (const r of args.schedule) {
+    if (r.interest !== undefined && !(r.interest >= 0 && r.interest < r.amount)) throw new ConvexError("An instalment's interest must be less than the instalment");
+  }
+  // The plan pays off the price; plan interest and fees come on top (1.3).
+  const planTotal = capitalOf(args.schedule);
   if (planTotal !== price) throw new ConvexError(`The plan adds up to ${formatAmount(planTotal, dev.currency)}, not the price ${formatAmount(price, dev.currency)}`);
   const sales = await ctx.db
     .query("finStands")
@@ -297,7 +384,16 @@ export async function insertStand(
     buyerPhone,
     currency: dev.currency,
     price,
-    schedule: args.schedule.map((r) => ({ dueDate: r.dueDate, amount: round2(r.amount), label: r.label.trim() || "Instalment", kind: "plan" as const })),
+    schedule: args.schedule.map((r) => ({
+      dueDate: r.dueDate,
+      amount: round2(r.amount),
+      label: r.label.trim() || (r.kind === "fee" ? "Fee" : "Instalment"),
+      kind: r.kind ?? ("plan" as const),
+      ...(r.interest ? { interest: round2(r.interest) } : {}),
+    })),
+    plan: args.plan,
+    planId: args.planId,
+    agentUserId: args.agentUserId ?? access.user._id,
     openingPaid: round2(args.openingPaid ?? 0),
     paidToDate: 0,
     balance: price,
@@ -318,9 +414,11 @@ export async function insertStand(
   ).find((s) => s.number.toLowerCase() === standNumber.toLowerCase());
   let devStandId = inventory?._id;
   if (inventory) {
-    await ctx.db.patch(inventory._id, { status: "sold", saleId: id, reservedFor: undefined, updatedAt: now });
+    await ctx.db.patch(inventory._id, { status: "sold", saleId: id, reservedFor: undefined, external: undefined, updatedAt: now });
+    await logStandEvent(ctx, access.user, inventory, "sold", { from: inventory.status, to: "sold", note: `To ${buyerName} for ${formatAmount(price, dev.currency)}` });
   } else {
     devStandId = await ctx.db.insert("devStands", { orgId: access.orgId, developmentId: dev._id, number: standNumber, price, status: "sold", saleId: id, createdAt: now, updatedAt: now });
+    await logStandEvent(ctx, access.user, { _id: devStandId, orgId: access.orgId, developmentId: dev._id }, "sold", { to: "sold", note: `To ${buyerName} for ${formatAmount(price, dev.currency)}` });
   }
   await ctx.db.patch(id, { devStandId });
   await recomputeStand(ctx, id);
@@ -386,6 +484,11 @@ export const createStand = mutation({
     const access = await requireSales(ctx);
     requireManage(access);
     const { plan, schedule, ...rest } = args;
+    // A typed-in sale on a stand of someone else's needs the stand freed first.
+    const inv = (await ctx.db.query("devStands").withIndex("by_development", (q) => q.eq("developmentId", args.developmentId)).collect()).find(
+      (x) => x.number.toLowerCase() === args.standNumber.trim().toLowerCase()
+    );
+    if (inv && isExternal(inv.status)) throw new ConvexError(`Stand ${inv.number} is marked as someone else's. Set it to Available first.`);
     const rows = schedule ?? (plan ? buildPlan(args.price, plan.deposit, plan.depositDue, plan.count, plan.firstDue) : []);
     const buyerContactId = await upsertBuyer(ctx, access, { contactId: args.buyerContactId, name: args.buyerName, email: args.buyerEmail, phone: args.buyerPhone });
     const id = await insertStand(ctx, access, { ...rest, buyerContactId, schedule: rows });
@@ -395,12 +498,15 @@ export const createStand = mutation({
 });
 
 /** Mark a sale cancelled and put its stand back on the market. */
-export async function cancelSale(ctx: MutationCtx, s: Doc<"finStands">) {
+export async function cancelSale(ctx: MutationCtx, s: Doc<"finStands">, user: Doc<"users"> | null = null, reason?: string) {
   await ctx.db.patch(s._id, { status: "cancelled", updatedAt: Date.now() });
   await recomputeStand(ctx, s._id);
   if (s.devStandId) {
     const stand = await ctx.db.get(s.devStandId);
-    if (stand && stand.saleId === s._id) await ctx.db.patch(stand._id, { status: "available", saleId: undefined, updatedAt: Date.now() });
+    if (stand && stand.saleId === s._id) {
+      await ctx.db.patch(stand._id, { status: "available", saleId: undefined, updatedAt: Date.now() });
+      await logStandEvent(ctx, user, stand, "sale_cancelled", { from: "sold", to: "available", note: [`${s.buyerName}`, reason].filter(Boolean).join(": ") });
+    }
   }
 }
 
@@ -414,7 +520,7 @@ export const cancelStand = mutation({
     if (s.status === "cancelled") throw new ConvexError("This sale is already cancelled");
     const reason = args.reason.trim();
     if (!reason) throw new ConvexError("Give a reason");
-    await cancelSale(ctx, s);
+    await cancelSale(ctx, s, access.user, reason);
     await devAudit(ctx, access, { action: "dev.sale_cancel", description: `Cancelled stand ${s.standNumber} (${s.buyerName}): ${reason}`, targetType: "finStand", targetId: s._id });
   },
 });
@@ -563,8 +669,10 @@ export const listStands = query({
           .withIndex("by_org", (q) => q.eq("orgId", access.orgId))
           .collect();
     const devs = new Map((await ctx.db.query("finDevelopments").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect()).map((d) => [d._id as string, d]));
+    const users = new Map((await ctx.db.query("users").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect()).map((u) => [u._id as string, u]));
     return rows
-      .filter((s) => s.orgId === access.orgId && (!args.overdueOnly || s.overdue > 0))
+      // An agent sees their own buyers only (5.1).
+      .filter((s) => s.orgId === access.orgId && (!args.overdueOnly || s.overdue > 0) && canSeeSale(access, s))
       .map((s) => ({
         _id: s._id,
         developmentId: s.developmentId,
@@ -582,6 +690,8 @@ export const listStands = query({
         nextDueDate: s.nextDueDate ?? null,
         nextDueAmount: s.nextDueAmount ?? null,
         status: s.status,
+        agentName: userLabel(users.get((s.agentUserId ?? s.createdByUserId) as string)),
+        planName: s.plan?.name ?? "",
       }))
       .sort((a, b) => b.overdue - a.overdue || a.buyerName.localeCompare(b.buyerName));
   },
@@ -601,6 +711,13 @@ async function statementData(ctx: Ctx, access: { orgId: Id<"organizations">; org
     development: { _id: dev._id, name: dev.name, developerName: dev.developerName, moneyHeldBy: dev.moneyHeldBy, interestPctPerMonth: dev.interestPctPerMonth ?? 0 },
     buyer: { name: s.buyerName, email: s.buyerEmail ?? "", phone: s.buyerPhone ?? "", contactId: s.buyerContactId ?? null },
     interest: round2(s.schedule.filter((r) => r.kind === "interest").reduce((a, r) => a + r.amount, 0)),
+    // The plan as signed (1.2) and its interest and fees (1.3).
+    plan: s.plan ?? null,
+    planInterest: round2(s.schedule.reduce((a, r) => a + (r.interest ?? 0), 0)),
+    fees: round2(s.schedule.filter((r) => r.kind === "fee").reduce((a, r) => a + r.amount, 0)),
+    milestones: s.plan ? milestonesReached(s.plan.milestones, capitalPaid(s.schedule, paid), s.price) : [],
+    interestReversals: s.interestReversals ?? [],
+    agentName: userLabel(await ctx.db.get(s.agentUserId ?? s.createdByUserId)),
     today,
     ...st,
     payments: money.payments,
@@ -615,7 +732,7 @@ export const getStandStatement = query({
   handler: async (ctx, args) => {
     const access = await requireSales(ctx);
     const s = await ctx.db.get(args.standId);
-    if (!s || s.orgId !== access.orgId) return null;
+    if (!s || s.orgId !== access.orgId || !canSeeSale(access, s)) return null;
     return {
       ...(await statementData(ctx, access, s)),
       role: { canManage: access.canManage, canReverse: access.canReverse, financeOn: access.financeOn, devOn: access.devOn },
@@ -662,13 +779,41 @@ export const emailStandStatement = mutation({
   args: { standId: v.id("finStands") },
   handler: async (ctx, args) => {
     const access = await requireSales(ctx);
+    const sale = await getSale(ctx, access.orgId, args.standId);
+    if (!canSeeSale(access, sale)) throw new ConvexError("This buyer is another agent's");
     if (!(await emailStatement(ctx, access, args.standId))) throw new ConvexError("The buyer has no email address");
   },
 });
 
+/** The late-payment rate on a sale: its plan's, else its development's. */
+function lateRate(s: Doc<"finStands">, d: Doc<"finDevelopments">): number {
+  return s.plan?.overdueRatePctPerMonth ?? d.interestPctPerMonth ?? 0;
+}
+
 /**
- * Charge one month's interest on every overdue plan in developments that
- * charge interest. Once per sale per month; dated today.
+ * One month's late-payment interest on one sale, added as its own row.
+ * Skips amounts still inside the plan's grace period. Returns the amount.
+ */
+async function chargeInterestOn(ctx: MutationCtx, s: Doc<"finStands">, d: Doc<"finDevelopments">, month: string, today: string): Promise<number> {
+  const rate = lateRate(s, d);
+  if (!(rate > 0) || s.status !== "active" || (s.interestMonths ?? []).includes(month)) return 0;
+  const st = await recomputeStand(ctx, s._id);
+  if (!st) return 0;
+  const base = overdueBeyondGrace(st.rows, today, s.plan?.graceDays ?? 0);
+  const amount = monthlyInterest(base, rate);
+  if (!(amount > 0)) return 0;
+  const fresh = (await ctx.db.get(s._id))!;
+  await ctx.db.patch(s._id, {
+    schedule: [...fresh.schedule, { dueDate: today, amount, label: `Interest ${month} (${rate}% on overdue)`, kind: "interest" as const }],
+    interestMonths: [...(fresh.interestMonths ?? []), month],
+  });
+  await recomputeStand(ctx, s._id);
+  return amount;
+}
+
+/**
+ * Charge one month's interest on every overdue plan that charges interest,
+ * by the sale's plan or its development. Once per sale per month; dated today.
  */
 export const chargeInterest = mutation({
   args: { month: v.string(), developmentId: v.optional(v.id("finDevelopments")) },
@@ -678,7 +823,7 @@ export const chargeInterest = mutation({
     if (!isValidPeriod(args.month)) throw new ConvexError("Pick a month");
     const today = await todayForOrg(ctx, access.orgId);
     const devs = (await ctx.db.query("finDevelopments").withIndex("by_org", (q) => q.eq("orgId", access.orgId)).collect()).filter(
-      (d) => (d.interestPctPerMonth ?? 0) > 0 && (!args.developmentId || d._id === args.developmentId)
+      (d) => !args.developmentId || d._id === args.developmentId
     );
     let charged = 0;
     let total = 0;
@@ -688,15 +833,8 @@ export const chargeInterest = mutation({
         .withIndex("by_development", (q) => q.eq("developmentId", d._id))
         .collect();
       for (const s of sales) {
-        if (s.status !== "active" || (s.interestMonths ?? []).includes(args.month)) continue;
-        const st = await recomputeStand(ctx, s._id);
-        const amount = monthlyInterest(st?.overdue ?? 0, d.interestPctPerMonth);
+        const amount = await chargeInterestOn(ctx, s, d, args.month, today);
         if (!(amount > 0)) continue;
-        await ctx.db.patch(s._id, {
-          schedule: [...s.schedule, { dueDate: today, amount, label: `Interest ${args.month} (${d.interestPctPerMonth}% on overdue)`, kind: "interest" as const }],
-          interestMonths: [...(s.interestMonths ?? []), args.month],
-        });
-        await recomputeStand(ctx, s._id);
         charged++;
         total = round2(total + amount);
       }
@@ -709,6 +847,32 @@ export const chargeInterest = mutation({
       metadata: { charged, total },
     });
     return { charged };
+  },
+});
+
+/** Take a late-payment interest charge off a sale, with the reason (1.4). The month is not charged again. */
+export const reverseInterest = mutation({
+  args: { standId: v.id("finStands"), dueDate: v.string(), label: v.string(), reason: v.string() },
+  handler: async (ctx, args) => {
+    const access = await requireSales(ctx);
+    requireManage(access);
+    const s = await getSale(ctx, access.orgId, args.standId);
+    const reason = args.reason.trim();
+    if (!reason) throw new ConvexError("Give a reason");
+    const i = s.schedule.findIndex((r) => r.kind === "interest" && r.dueDate === args.dueDate && r.label === args.label);
+    if (i < 0) throw new ConvexError("That interest charge is not on this sale");
+    const row = s.schedule[i];
+    await ctx.db.patch(s._id, {
+      schedule: s.schedule.filter((_, j) => j !== i),
+      interestReversals: [...(s.interestReversals ?? []), { dueDate: row.dueDate, amount: row.amount, label: row.label, reason, byUserId: access.user._id, at: Date.now() }],
+    });
+    await recomputeStand(ctx, s._id);
+    await devAudit(ctx, access, {
+      action: "dev.interest_reverse",
+      description: `Took off ${row.label} (${formatAmount(row.amount, s.currency)}) on stand ${s.standNumber}: ${reason}`,
+      targetType: "finStand",
+      targetId: s._id,
+    });
   },
 });
 
@@ -756,6 +920,7 @@ export const developerReport = query({
       paidOut,
       held,
       buyers: sales
+        .filter((s) => canSeeSale(access, s))
         .map((s) => ({ standNumber: s.standNumber, buyerName: s.buyerName, price: s.price, paidToDate: s.paidToDate, balance: s.balance, overdue: s.overdue, nextDueDate: s.nextDueDate ?? null }))
         .sort((a, b) => b.overdue - a.overdue),
     };
@@ -792,13 +957,44 @@ export const runForOrg = internalMutation({
         .withIndex("by_org", (q) => q.eq("orgId", org._id))
         .collect()
     ).filter((s) => s.status === "reserved" && s.reservedFor?.until && s.reservedFor.until < today);
-    for (const s of reserved) await ctx.db.patch(s._id, { status: "available", reservedFor: undefined, updatedAt: Date.now() });
+    for (const s of reserved) {
+      await ctx.db.patch(s._id, { status: "available", reservedFor: undefined, updatedAt: Date.now() });
+      await logStandEvent(ctx, null, s, "released", { from: "reserved", to: "available", note: `Reservation for ${s.reservedFor?.name ?? "buyer"} ran out` });
+    }
+    // Another agency's hold past its date: the stand is available again (2.1).
+    const held = (
+      await ctx.db
+        .query("devStands")
+        .withIndex("by_org", (q) => q.eq("orgId", org._id))
+        .collect()
+    ).filter((s) => s.status === "held_other" && s.external?.until && s.external.until < today);
+    for (const s of held) {
+      await ctx.db.patch(s._id, { status: "available", external: undefined, updatedAt: Date.now() });
+      await logStandEvent(ctx, null, s, "status", { from: "held_other", to: "available", note: "Other agency's hold ran out" });
+    }
     const sales = await ctx.db
       .query("finStands")
       .withIndex("by_org", (q) => q.eq("orgId", org._id))
       .collect();
+    const month = today.slice(0, 7);
     for (const s of sales) {
       if (s.status !== "active") continue;
+      // Late-payment interest the plan charges by itself, once a month (1.4).
+      const saleDev = devs.get(s.developmentId);
+      if (saleDev && s.plan?.autoChargeOverdue) {
+        const amount = await chargeInterestOn(ctx, s, saleDev, month, today);
+        if (amount > 0) {
+          await recordAudit(ctx, {
+            actorLabel: "SyncDev",
+            category: "dev",
+            orgId: org._id,
+            action: "dev.interest_auto",
+            description: `Charged ${formatAmount(amount, s.currency)} late-payment interest for ${month} on stand ${s.standNumber}`,
+            targetType: "finStand",
+            targetId: s._id,
+          });
+        }
+      }
       const st = await recomputeStand(ctx, s._id);
       if (!st || (!s.buyerEmail && !s.buyerPhone)) continue;
       const due = standRemindersDue(st.rows, today, settings.standReminderDays, s.remindersSent);

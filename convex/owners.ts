@@ -79,7 +79,7 @@ export const list = query({
         const nameMatch = contact.name.toLowerCase().includes(search);
         const phoneMatch =
           contact.phone?.includes(search) ||
-          contact.normalizedPhone?.includes(normalizePhone(search));
+          (normalizePhone(search).length >= 3 && contact.normalizedPhone?.includes(normalizePhone(search)));
         const emailMatch = contact.email?.toLowerCase().includes(search);
         const companyMatch = contact.company?.toLowerCase().includes(search);
         if (!nameMatch && !phoneMatch && !emailMatch && !companyMatch) return false;

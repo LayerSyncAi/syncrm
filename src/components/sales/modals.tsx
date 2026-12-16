@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { Plus, Trash2 } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -51,16 +51,34 @@ export function ModalFooter({ busy, onClose, onSubmit, label, disabled }: { busy
 export function DevelopmentModal({
   dev,
   financeOn,
+  canManage = true,
   onClose,
   onCreated,
+  onDeleted,
 }: {
   dev: Development | null;
   financeOn: boolean;
+  /** Archive, delete and the starting plan are for managers. Callers only open this for managers. */
+  canManage?: boolean;
   onClose: () => void;
   onCreated?: (id: Id<"finDevelopments">) => void;
+  /** After the development is deleted, e.g. to leave its page. */
+  onDeleted?: () => void;
 }) {
   const create = useMutation(api.dev.sales.createDevelopment);
   const update = useMutation(api.dev.sales.updateDevelopment);
+  const archive = useMutation(api.dev.sales.archiveDevelopment);
+  const remove = useMutation(api.dev.sales.deleteDevelopment);
+  const setDefaultPlan = useMutation(api.dev.plans.setDefault);
+  const plans = useQuery(api.dev.plans.list, dev && canManage ? { developmentId: dev._id } : "skip");
+  const currentPlan = plans?.find((p) => p.isDefault)?._id ?? "";
+  const [planId, setPlanId] = React.useState<string | null>(null);
+  const [developerPhone, setDeveloperPhone] = React.useState(dev?.developerPhone ?? "");
+  const [vat, setVat] = React.useState<"" | "inclusive" | "exclusive">(dev?.vatInclusive === undefined ? "" : dev.vatInclusive ? "inclusive" : "exclusive");
+  const [servicing, setServicing] = React.useState(dev?.servicing ?? "");
+  const [titleStatus, setTitleStatus] = React.useState(dev?.titleStatus ?? "");
+  const [staleHours, setStaleHours] = React.useState(String(dev?.availabilityStaleHours ?? 24));
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [name, setName] = React.useState(dev?.name ?? "");
   const [location, setLocation] = React.useState(dev?.location ?? "");
   const [developerName, setDeveloperName] = React.useState(dev?.developerName ?? "");
@@ -82,6 +100,8 @@ export function DevelopmentModal({
     if (!name.trim()) return setError("Name the development.");
     if (!(pct >= 0 && pct <= 100)) return setError("Commission must be between 0 and 100%.");
     if (int !== undefined && !(int >= 0 && int <= 20)) return setError("Interest must be between 0 and 20% a month.");
+    const hours = staleHours.trim() ? Number(staleHours.trim()) : 24;
+    if (!(Number.isFinite(hours) && hours >= 1 && hours <= 24 * 14)) return setError("Availability can go out of date after 1 hour to 14 days (336 hours).");
     const args = {
       name: name.trim(),
       location: location.trim() || undefined,
@@ -95,11 +115,19 @@ export function DevelopmentModal({
       commissionTiming: financeOn ? commissionTiming : dev?.commissionTiming,
       interestPctPerMonth: int,
       currency,
+      developerPhone: developerPhone.trim() || undefined,
+      vatInclusive: vat === "" ? undefined : vat === "inclusive",
+      servicing: servicing.trim() || undefined,
+      titleStatus: titleStatus.trim() || undefined,
+      availabilityStaleHours: hours,
     };
     setBusy(true);
     try {
       if (dev) {
         await update({ developmentId: dev._id, isActive, ...args });
+        if (planId !== null && planId !== currentPlan) {
+          await setDefaultPlan({ developmentId: dev._id, planId: (planId || undefined) as Id<"devPlans"> | undefined });
+        }
         animatedToast.success("Development updated", { description: args.name });
       } else {
         const id = await create(args);
@@ -114,13 +142,65 @@ export function DevelopmentModal({
     }
   };
 
+  const toggleArchive = async () => {
+    if (!dev) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await archive({ developmentId: dev._id, archived: !dev.archived });
+      animatedToast.success(dev.archived ? "Development restored" : "Development archived", { description: dev.name });
+      onClose();
+    } catch (e) {
+      setError(getErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteDev = async () => {
+    if (!dev) return;
+    if (!confirmDelete) return setConfirmDelete(true);
+    setError(null);
+    setBusy(true);
+    try {
+      await remove({ developmentId: dev._id });
+      animatedToast.success("Development deleted", { description: dev.name });
+      onClose();
+      onDeleted?.();
+    } catch (e) {
+      setError(getErrorMessage(e));
+      setConfirmDelete(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const manageEdit = !!dev && canManage;
+  const footer = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap gap-2">
+        {dev && canManage && (
+          <Button variant="ghost" onClick={toggleArchive} disabled={busy}>
+            {dev.archived ? "Restore" : "Archive"}
+          </Button>
+        )}
+        {dev && canManage && dev.sold === 0 && (
+          <Button variant={confirmDelete ? "destructive" : "ghost"} onClick={deleteDev} disabled={busy}>
+            {confirmDelete ? "Click again to delete" : "Delete"}
+          </Button>
+        )}
+      </div>
+      <ModalFooter busy={busy} onClose={onClose} onSubmit={submit} label={dev ? "Save" : "Add development"} />
+    </div>
+  );
+
   return (
     <Modal
       open
       title={dev ? `Edit ${dev.name}` : "New development"}
       description="A development groups the stands you sell for one developer."
       onClose={onClose}
-      footer={<ModalFooter busy={busy} onClose={onClose} onSubmit={submit} label={dev ? "Save" : "Add development"} />}
+      footer={footer}
     >
       <div className="space-y-4">
         <FormError message={error} />
@@ -140,6 +220,26 @@ export function DevelopmentModal({
           <div className="space-y-2">
             <Label>Developer email (optional)</Label>
             <Input type="email" value={developerEmail} onChange={(e) => setDeveloperEmail(e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label>Developer phone (optional)</Label>
+            <Input type="tel" value={developerPhone} onChange={(e) => setDeveloperPhone(e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label>Prices are</Label>
+            <Select value={vat} onChange={(e) => setVat(e.target.value as typeof vat)}>
+              <option value="">Not set</option>
+              <option value="inclusive">VAT inclusive</option>
+              <option value="exclusive">VAT exclusive</option>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label>Servicing (optional)</Label>
+            <Input value={servicing} onChange={(e) => setServicing(e.target.value)} placeholder="Roads done, water by June" />
+          </div>
+          <div className="space-y-2">
+            <Label>Title (optional)</Label>
+            <Input value={titleStatus} onChange={(e) => setTitleStatus(e.target.value)} placeholder="Title deeds ready" />
           </div>
           <div className="space-y-2">
             <Label>Currency</Label>
@@ -184,10 +284,30 @@ export function DevelopmentModal({
             {moneyHeldBy === "developer" && <p className="text-xs text-text-muted">When the developer holds the money, nothing is taken automatically. Invoice the developer for commission.</p>}
           </>
         )}
-        <div className="space-y-2">
-          <Label>Interest on overdue amounts, % a month (optional)</Label>
-          <Input inputMode="decimal" value={interest} onChange={(e) => setInterest(e.target.value)} placeholder="Blank for no interest" />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label>Interest on overdue amounts, % a month (optional)</Label>
+            <Input inputMode="decimal" value={interest} onChange={(e) => setInterest(e.target.value)} placeholder="Blank for no interest" />
+          </div>
+          <div className="space-y-2">
+            <Label>Availability goes out of date after (hours)</Label>
+            <Input inputMode="numeric" value={staleHours} onChange={(e) => setStaleHours(e.target.value)} placeholder="24" />
+          </div>
         </div>
+        {manageEdit && plans !== undefined && plans.length > 0 && (
+          <div className="space-y-2">
+            <Label>Starts on plan (optional)</Label>
+            <Select value={planId ?? currentPlan} onChange={(e) => setPlanId(e.target.value)}>
+              <option value="">No plan picked</option>
+              {plans.map((p) => (
+                <option key={p._id} value={p._id}>
+                  {p.terms.name}
+                </option>
+              ))}
+            </Select>
+            <p className="text-xs text-text-muted">The Sell form starts on this plan. Agents can pick another.</p>
+          </div>
+        )}
         {dev && (
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="h-4 w-4" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
@@ -711,6 +831,64 @@ export function ReversePaymentModal({
         <div className="space-y-2">
           <Label>Reason</Label>
           <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Payment bounced" />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Take a late-payment interest charge off a sale, with the reason (1.4). */
+export function ReverseInterestModal({
+  standId,
+  row,
+  currency,
+  onClose,
+}: {
+  standId: Id<"finStands">;
+  row: { dueDate: string; label: string; amount: number };
+  currency: FinCurrency;
+  onClose: () => void;
+}) {
+  const reverse = useMutation(api.dev.sales.reverseInterest);
+  const [reason, setReason] = React.useState("");
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const submit = async () => {
+    if (!reason.trim()) return setError("Give a reason.");
+    setBusy(true);
+    setError(null);
+    try {
+      await reverse({ standId, dueDate: row.dueDate, label: row.label, reason: reason.trim() });
+      animatedToast.success("Interest taken off", { description: `${row.label}: ${money(row.amount, currency)}` });
+      onClose();
+    } catch (e) {
+      setError(getErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      title="Take off interest"
+      description={`${row.label}, ${money(row.amount, currency)} on ${dateLabel(row.dueDate)}. The buyer's balance goes down by this amount and the month is not charged again.`}
+      onClose={onClose}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose} disabled={busy}>
+            Keep it
+          </Button>
+          <Button variant="destructive" onClick={submit} disabled={busy}>
+            {busy ? "Taking off..." : "Take off interest"}
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <FormError message={error} />
+        <div className="space-y-2">
+          <Label>Reason</Label>
+          <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Paid on time by bank transfer" />
         </div>
       </div>
     </Modal>

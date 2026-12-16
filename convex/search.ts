@@ -67,13 +67,24 @@ export const global = query({
       }
     }
 
+    // A stand buyer in SyncDev opens their buyer page, not the Owners page.
+    const found = [...contacts.values()].slice(0, LIMIT);
+    const standSale = new Map<string, string>();
+    for (const c of found) {
+      if (isBuyerTenantContact(c)) continue;
+      const sale = await ctx.db
+        .query("finStands")
+        .withIndex("by_buyer_contact", (q) => q.eq("buyerContactId", c._id))
+        .first();
+      if (sale && sale.orgId === user.orgId) standSale.set(c._id, sale._id);
+    }
     return {
-      contacts: [...contacts.values()].slice(0, LIMIT).map((c) => ({
+      contacts: found.map((c) => ({
         _id: c._id,
         name: c.name,
         detail: [c.phone, c.email, c.company].filter(Boolean).join(" · "),
         // Owner-only contacts live under Owners; everyone else under Contacts.
-        href: isBuyerTenantContact(c) ? `/app/contacts/${c._id}` : `/app/owners/${c._id}`,
+        href: standSale.has(c._id) ? `/app/dev/buyers/${standSale.get(c._id)}` : isBuyerTenantContact(c) ? `/app/contacts/${c._id}` : `/app/owners/${c._id}`,
       })),
       properties: [...properties.values()].map((p) => ({
         _id: p._id,

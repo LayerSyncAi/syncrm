@@ -10,6 +10,7 @@
  *  - bringInStayPayments posts Stay receipts recorded before Finance went
  *    live, so an agency can migrate without retyping.
  */
+import { capitalShare } from "../dev/planLib";
 import { ConvexError, v } from "convex/values";
 import { mutation, query, MutationCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
@@ -356,7 +357,10 @@ export async function postStandReceipt(
   const lines: NewLine[] = [{ currency: s.currency, amount: args.amount, accountId: account._id }];
   if (inTrust) lines.push({ currency: s.currency, amount: args.amount, ledger: "developer", key: dev._id });
   else lines.push({ currency: s.currency, amount: args.amount, ledger: "agency", categoryId: await categoryByKey(ctx, actor.orgId, "stand_sales") });
-  const fee = inTrust && dev.commissionTiming === "each_payment" && !opts.noFee ? feeOn(args.amount, dev.commissionPct) : 0;
+  // Commission is on the stand price only: plan interest and fees earn none
+  // unless the plan says so (Sync Dev 1.3).
+  const base = s.plan?.commissionOnInterest ? args.amount : capitalShare(s.schedule, s.paidToDate, args.amount);
+  const fee = inTrust && dev.commissionTiming === "each_payment" && !opts.noFee ? feeOn(base, dev.commissionPct) : 0;
   const txId = await postTransaction(
     ctx,
     actor,
@@ -373,7 +377,7 @@ export async function postStandReceipt(
       developmentId: dev._id,
       fee:
         fee > 0
-          ? { ledger: "developer", key: dev._id, currency: s.currency, accountId: account._id, base: args.amount, pct: dev.commissionPct, amount: fee, categoryKey: "stand_commission" }
+          ? { ledger: "developer", key: dev._id, currency: s.currency, accountId: account._id, base, pct: dev.commissionPct, amount: fee, categoryKey: "stand_commission" }
           : undefined,
     },
     lines
