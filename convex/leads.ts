@@ -8,13 +8,14 @@ import { computeAndStoreScore } from "./leadScoring";
 import { COMMISSION_RATE, computeCommissionSplit } from "./commissionLib";
 import { canonicalizeAreas } from "./lib/locations";
 import { leadSourceValidator, LEGACY_PORTAL_SOURCE } from "./lib/leadSources";
+import { standToSell } from "./dev/crm";
 import { buildLeadDetailsPatch } from "./leadEditLib";
 import { recordAudit } from "./logs";
 
 const leadArgs = {
   contactId: v.id("contacts"),
   source: leadSourceValidator,
-  interestType: v.union(v.literal("rent"), v.literal("buy")),
+  interestType: v.union(v.literal("rent"), v.literal("buy"), v.literal("stand")),
   budgetCurrency: v.optional(v.string()),
   budgetMin: v.optional(v.number()),
   budgetMax: v.optional(v.number()),
@@ -136,7 +137,7 @@ export const create = mutation({
 export const list = query({
   args: {
     stageId: v.optional(v.id("pipelineStages")),
-    interestType: v.optional(v.union(v.literal("rent"), v.literal("buy"))),
+    interestType: v.optional(v.union(v.literal("rent"), v.literal("buy"), v.literal("stand"))),
     preferredAreaKeyword: v.optional(v.string()),
     q: v.optional(v.string()),
     ownerUserId: v.optional(v.id("users")),
@@ -334,7 +335,7 @@ export const list = query({
 
 export const listByStage = query({
   args: {
-    interestType: v.optional(v.union(v.literal("rent"), v.literal("buy"))),
+    interestType: v.optional(v.union(v.literal("rent"), v.literal("buy"), v.literal("stand"))),
     q: v.optional(v.string()),
     ownerUserId: v.optional(v.id("users")),
     assignment: v.optional(v.literal("unassigned")),
@@ -486,7 +487,7 @@ export const update = mutation({
   args: {
     leadId: v.id("leads"),
     source: v.optional(leadSourceValidator),
-    interestType: v.optional(v.union(v.literal("rent"), v.literal("buy"))),
+    interestType: v.optional(v.union(v.literal("rent"), v.literal("buy"), v.literal("stand"))),
     budgetCurrency: v.optional(v.string()),
     budgetMin: v.optional(v.number()),
     budgetMax: v.optional(v.number()),
@@ -530,7 +531,7 @@ export const updateDetails = mutation({
     phone: v.optional(v.string()), // "" clears
     email: v.optional(v.string()), // "" clears
     source: v.optional(leadSourceValidator),
-    interestType: v.optional(v.union(v.literal("rent"), v.literal("buy"))),
+    interestType: v.optional(v.union(v.literal("rent"), v.literal("buy"), v.literal("stand"))),
     budgetCurrency: v.optional(v.string()),
     budgetMin: v.optional(v.union(v.number(), v.null())), // null clears
     budgetMax: v.optional(v.union(v.number(), v.null())),
@@ -708,8 +709,9 @@ export const moveStage = mutation({
     }
     await ctx.db.patch(args.leadId, updated);
 
-    // Auto-generate commission records when deal is won
-    if (stage.isTerminal && stage.terminalOutcome === "won" && args.dealValue && args.dealValue > 0) {
+    // Auto-generate commission records when deal is won. A stand deal's
+    // agent commission comes from SyncDev as the buyer pays (Sync Dev 3.5).
+    if (stage.isTerminal && stage.terminalOutcome === "won" && args.dealValue && args.dealValue > 0 && lead.interestType !== "stand") {
       const dealCurrency = args.dealCurrency || "USD";
 
       // Check if there are active property shares for this lead
@@ -960,6 +962,15 @@ export const moveStage = mutation({
         }
       }
     }
+
+    // A Stand deal won here with no sale yet: the screen opens SyncDev's
+    // Sell form on the stand, already filled in (Sync Dev 3.3).
+    if (isWon && lead.interestType === "stand") {
+      const fresh = await ctx.db.get(args.leadId);
+      const standSale = fresh ? await standToSell(ctx, fresh) : null;
+      return { standSale: standSale ? { ...standSale, leadId: args.leadId } : null };
+    }
+    return { standSale: null };
   },
 });
 
@@ -1010,7 +1021,8 @@ export const updateCloseDetails = mutation({
     await ctx.db.patch(args.leadId, updated);
 
     // Auto-generate commission records when deal is won and dealValue is provided
-    if (stage.terminalOutcome === "won" && args.dealValue && args.dealValue > 0) {
+    // (not for stand deals: SyncDev pays those as the buyer pays, 3.5).
+    if (stage.terminalOutcome === "won" && args.dealValue && args.dealValue > 0 && lead.interestType !== "stand") {
       const dealCurrency = args.dealCurrency || "USD";
 
       // Check if commission records already exist for this lead

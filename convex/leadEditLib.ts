@@ -8,7 +8,7 @@
  * notes) belong to the individual lead.
  */
 
-export type EditableInterest = "rent" | "buy";
+export type EditableInterest = "rent" | "buy" | "stand";
 
 export interface LeadDetailsInput {
   fullName?: string;

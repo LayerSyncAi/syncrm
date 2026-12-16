@@ -183,3 +183,94 @@ export function initials(name: string): string {
     .map((w) => `${w[0].toUpperCase()}.`)
     .join("");
 }
+
+// ── Stand lists from the developer (4.2, 4.3) ────────────────────────
+
+export type StandRow = { number: string; sizeSqm?: number; price?: number; typeKey?: string; phaseKey?: string; notes?: string; typeName?: string; phaseName?: string };
+
+export type CheckedRow = { index: number; row: StandRow; price?: number; errors: string[]; warnings: string[] };
+
+/**
+ * The problems in a stand list before import: errors stop the import
+ * (missing or repeated numbers, no price), warnings are for a person to look
+ * at (missing size, a price that is not rate x size).
+ */
+export function checkStandRows(rows: StandRow[], ctx: { existing: string[]; standTypes: StandType[]; phases: Phase[] }): CheckedRow[] {
+  const existing = new Set(ctx.existing.map((n) => n.trim().toLowerCase()));
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    const k = r.number.trim().toLowerCase();
+    if (k) counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return rows.map((row, index) => {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const k = row.number.trim().toLowerCase();
+    if (!k) errors.push("No stand number");
+    else if (!/^[\w./-]{1,20}$/.test(row.number.trim())) errors.push("Not a stand number");
+    else if (existing.has(k)) errors.push("Already in this development");
+    else if ((counts.get(k) ?? 0) > 1) errors.push("Number appears twice");
+    const type = row.typeKey ? ctx.standTypes.find((t) => t.key === row.typeKey) : undefined;
+    if (row.typeKey && !type) errors.push("Unknown stand type");
+    if (!row.typeKey && row.typeName) errors.push(`Stand type "${row.typeName}" is not set up`);
+    if (row.phaseKey && !ctx.phases.some((p) => p.key === row.phaseKey)) errors.push("Unknown phase");
+    if (!row.phaseKey && row.phaseName) errors.push(`Phase "${row.phaseName}" is not set up`);
+    if (row.sizeSqm !== undefined && !(row.sizeSqm > 0)) errors.push("Size must be more than zero");
+    if (row.sizeSqm === undefined) warnings.push("No size");
+    const fromType = priceFromType(type, row.sizeSqm);
+    const price = row.price ?? fromType;
+    if (!(price !== undefined && price > 0)) errors.push("No price");
+    else if (row.price !== undefined && fromType !== undefined && Math.abs(row.price - fromType) > 0.5) {
+      warnings.push(`Price is not rate x size (${Math.round(fromType * 100) / 100})`);
+    }
+    return { index, row, price, errors, warnings };
+  });
+}
+
+const HEADERS: Record<keyof Omit<StandRow, "typeKey" | "phaseKey">, RegExp> = {
+  number: /^(stand|stand\s*(no|number|#)|number|no\.?|plot|plot\s*(no|number)|erf|unit)$/i,
+  sizeSqm: /^(size|area|sqm|m2|m²|size\s*\(?m(2|²)\)?|area\s*\(?m(2|²)\)?|size\s*m(2|²)|extent)$/i,
+  price: /^(price|amount|cost|selling\s*price|price\s*\(?\w*\)?)$/i,
+  typeName: /^(type|stand\s*type|use|zoning)$/i,
+  phaseName: /^(phase|block|section)$/i,
+  notes: /^(notes?|comments?|remarks?)$/i,
+};
+
+function toNumber(v: unknown): number | undefined {
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  if (typeof v !== "string") return undefined;
+  const s = v.replace(/[^\d.,-]/g, "").replace(/,(?=\d{3}\b)/g, "").replace(",", ".");
+  if (!s) return undefined;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/**
+ * Rows read from a spreadsheet (one object per row, keyed by its header) to
+ * stand rows. Headers are matched loosely: "Stand no", "Size (m²)", "Price".
+ * Type and phase names are matched to the development's by name.
+ */
+export function standRowsFromSheet(sheet: Array<Record<string, unknown>>, standTypes: StandType[], phases: Phase[]): StandRow[] {
+  if (!sheet.length) return [];
+  const keys = Object.keys(sheet[0]);
+  const col = (field: keyof typeof HEADERS) => keys.find((k) => HEADERS[field].test(k.trim()));
+  const c = { number: col("number"), sizeSqm: col("sizeSqm"), price: col("price"), typeName: col("typeName"), phaseName: col("phaseName"), notes: col("notes") };
+  return sheet
+    .map((r) => {
+      const typeName = c.typeName ? String(r[c.typeName] ?? "").trim() : "";
+      const phaseName = c.phaseName ? String(r[c.phaseName] ?? "").trim() : "";
+      const type = typeName ? standTypes.find((t) => t.name.toLowerCase() === typeName.toLowerCase()) : undefined;
+      const phase = phaseName ? phases.find((p) => p.name.toLowerCase() === phaseName.toLowerCase()) : undefined;
+      return {
+        number: c.number ? String(r[c.number] ?? "").trim() : "",
+        sizeSqm: c.sizeSqm ? toNumber(r[c.sizeSqm]) : undefined,
+        price: c.price ? toNumber(r[c.price]) : undefined,
+        typeKey: type?.key,
+        typeName: typeName && !type ? typeName : undefined,
+        phaseKey: phase?.key,
+        phaseName: phaseName && !phase ? phaseName : undefined,
+        notes: c.notes ? String(r[c.notes] ?? "").trim() || undefined : undefined,
+      };
+    })
+    .filter((r) => r.number || r.sizeSqm !== undefined || r.price !== undefined);
+}

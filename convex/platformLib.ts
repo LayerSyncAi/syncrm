@@ -28,6 +28,8 @@ export const PURGE_TABLE_ORDER = [
   // SyncFinance: lines before the transactions they post, transactions
   // before the invoices, payouts and stands they point at.
   "devStandEvents",
+  "devStandInterests",
+  "devAgentCommissions",
   "devPayments",
   "devStands",
   "finLines",
@@ -40,6 +42,7 @@ export const PURGE_TABLE_ORDER = [
   "finDevelopments",
   // Plans after the developments that start on them.
   "devPlans",
+  "devStandImports",
   "finImports",
   "finCategories",
   "finAccounts",

@@ -31,6 +31,7 @@ import { leadSourceLabel } from "@/lib/lead-sources";
 import { DocumentManager } from "@/components/documents/document-manager";
 import { ContactAcrossModules } from "@/components/contacts/contact-across-modules";
 import { contactTags } from "../../../convex/lib/contactRoles";
+import { interestLabel } from "@/lib/leads/interest";
 
 interface ContactDetailProps {
   contactId: Id<"contacts">;
@@ -226,7 +227,7 @@ export function ContactDetail({ contactId }: ContactDetailProps) {
                 <dl className="space-y-2 text-sm">
                   <Field
                     label="Interest"
-                    value={contact.interestType ? (contact.interestType === "rent" ? "Renting" : "Buying") : undefined}
+                    value={contact.interestType ? (interestLabel(contact.interestType)) : undefined}
                   />
                   <Field
                     label="Budget"
@@ -292,7 +293,7 @@ export function ContactDetail({ contactId }: ContactDetailProps) {
                           {lead.isArchived && <Badge variant="secondary" className="text-[10px]">Archived</Badge>}
                         </div>
                         <p className="mt-0.5 text-xs text-text-muted">
-                          {leadSourceLabel(lead.source)} · {lead.interestType === "rent" ? "Renting" : "Buying"} · {lead.ownerName} · {fmtDate(lead.createdAt)}
+                          {leadSourceLabel(lead.source)} · {interestLabel(lead.interestType)} · {lead.ownerName} · {fmtDate(lead.createdAt)}
                         </p>
                       </div>
                       <div className="text-right">

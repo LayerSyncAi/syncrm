@@ -319,6 +319,10 @@ export const financeTables = {
     availabilityStaleHours: v.optional(v.number()),
     // Archived: hidden from lists, kept with its sales (5.3).
     archivedAt: v.optional(v.number()),
+    // The SynCRM split applied to agents' commission on stand sales (3.5).
+    agentCommissionConfigId: v.optional(v.id("commissionConfigs")),
+    // Layout plans and price lists read by AI (4.3), kept with the development.
+    planFiles: v.optional(v.array(v.object({ storageId: v.id("_storage"), fileName: v.string(), uploadedAt: v.number() }))),
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_org", ["orgId"]),
@@ -353,6 +357,8 @@ export const financeTables = {
     plan: v.optional(devPlanTerms),
     planId: v.optional(v.id("devPlans")),
     agentUserId: v.optional(v.id("users")),
+    // The buyer's SynCRM deal (3.3).
+    leadId: v.optional(v.id("leads")),
     // Late-payment interest taken off again, with the reason (1.4).
     interestReversals: v.optional(
       v.array(v.object({ dueDate: v.string(), amount: v.number(), label: v.string(), reason: v.string(), byUserId: v.id("users"), at: v.number() }))

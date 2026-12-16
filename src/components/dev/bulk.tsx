@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { Plus, Trash2 } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -222,15 +222,21 @@ export function SetupModal({
   currency,
   phases,
   standTypes,
+  agentConfigId,
   onClose,
 }: {
   developmentId: Id<"finDevelopments">;
   currency: FinCurrency;
   phases: Array<{ key: string; name: string }>;
   standTypes: StandType[];
+  /** The SynCRM split for agents' commission on stand sales (3.5). */
+  agentConfigId?: string | null;
   onClose: () => void;
 }) {
   const save = useMutation(api.dev.inventory.saveSetup);
+  const setSplit = useMutation(api.dev.crm.setAgentCommissionConfig);
+  const configs = useQuery(api.dev.crm.commissionConfigs, {});
+  const [split, setSplitValue] = React.useState(agentConfigId ?? "");
   const [ph, setPh] = React.useState(phases.map((p) => ({ ...p })));
   const [types, setTypes] = React.useState<TypeRow[]>(
     standTypes.map((t) => ({
@@ -261,6 +267,7 @@ export function SetupModal({
           bands: t.bands.length ? t.bands.map((b) => ({ minSqm: num(b.min), maxSqm: num(b.max), ratePerSqm: num(b.rate) ?? 0 })) : undefined,
         })),
       });
+      if ((agentConfigId ?? "") !== split) await setSplit({ developmentId, configId: split ? (split as Id<"commissionConfigs">) : undefined });
       animatedToast.success("Set-up saved", { description: res.repriced ? `${res.repriced} stands repriced from their type.` : undefined });
       onClose();
     } catch (e) {
@@ -322,6 +329,20 @@ export function SetupModal({
           </Button>
           <p className="text-xs text-text-muted">A size band&apos;s rate wins over the type&apos;s rate, for example {currency} 80/m² up to 599 m² and {currency} 75/m² from 600 m².</p>
         </div>
+        {configs && configs.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Agents&apos; commission on stand sales</p>
+            <Select value={split} onChange={(e) => setSplitValue(e.target.value)} aria-label="Commission split">
+              <option value="">Agency default for company stock</option>
+              {configs.map((c) => (
+                <option key={c._id} value={c._id}>
+                  {c.name} (agent {c.leadAgentPercent}%)
+                </option>
+              ))}
+            </Select>
+            <p className="text-xs text-text-muted">The agent gets this share of the agency&apos;s commission each time the agency earns it.</p>
+          </div>
+        )}
       </div>
     </Modal>
   );

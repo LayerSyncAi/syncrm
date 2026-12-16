@@ -35,6 +35,8 @@ import { SalesAccess, canSeeSale, devAudit, getDevelopment, requireManage, requi
 import { availabilityStale, effectiveStatus, isExternal } from "./lib";
 import { capitalOf, milestonesReached, overdueBeyondGrace, type PlanTerms } from "./planLib";
 import { logStandEvent } from "./events";
+import { notifyStandChange, onSaleCancelled, onStandSold, recordAgentCommission, reverseAgentCommission } from "./crm";
+import { capitalShare } from "./planLib";
 import { userLabel } from "../stay/shared";
 
 type Ctx = QueryCtx | MutationCtx;
@@ -337,6 +339,7 @@ export async function insertStand(
     plan?: PlanTerms;
     planId?: Id<"devPlans">;
     agentUserId?: Id<"users">;
+    leadId?: Id<"leads">;
   }
 ): Promise<Id<"finStands">> {
   const dev = await getDevelopment(ctx, access.orgId, args.developmentId);
@@ -394,6 +397,7 @@ export async function insertStand(
     plan: args.plan,
     planId: args.planId,
     agentUserId: args.agentUserId ?? access.user._id,
+    leadId: args.leadId,
     openingPaid: round2(args.openingPaid ?? 0),
     paidToDate: 0,
     balance: price,
@@ -422,6 +426,8 @@ export async function insertStand(
   }
   await ctx.db.patch(id, { devStandId });
   await recomputeStand(ctx, id);
+  // The SynCRM deal is Won (3.3).
+  await onStandSold(ctx, access.orgId, { leadId: args.leadId, _id: id, price, currency: dev.currency, standNumber });
   return id;
 }
 
@@ -506,8 +512,10 @@ export async function cancelSale(ctx: MutationCtx, s: Doc<"finStands">, user: Do
     if (stand && stand.saleId === s._id) {
       await ctx.db.patch(stand._id, { status: "available", saleId: undefined, updatedAt: Date.now() });
       await logStandEvent(ctx, user, stand, "sale_cancelled", { from: "sold", to: "available", note: [`${s.buyerName}`, reason].filter(Boolean).join(": ") });
+      await notifyStandChange(ctx, stand, "available");
     }
   }
+  await onSaleCancelled(ctx, s);
 }
 
 /** Cancel a sale. The stand goes back on the market; what was paid can be refunded. */
@@ -618,6 +626,16 @@ export const receivePayment = mutation({
       });
     }
     const st = await recomputeStand(ctx, s._id);
+    // The agent's share of the agency's commission (3.5), as the agency earns it.
+    if (dev.commissionPct > 0) {
+      if (dev.commissionTiming === "each_payment") {
+        const base = s.plan?.commissionOnInterest ? amount : capitalShare(s.schedule, s.paidToDate, amount);
+        await recordAgentCommission(ctx, s, dev, { date: args.date, reference: number, base });
+      } else if (st && st.balance <= 0) {
+        const done = (await ctx.db.query("devAgentCommissions").withIndex("by_sale", (q) => q.eq("saleId", s._id)).collect()).some((r) => r.reference === "fully paid" && r.status !== "reversed");
+        if (!done) await recordAgentCommission(ctx, s, dev, { date: args.date, reference: "fully paid", base: s.price });
+      }
+    }
     // Commission earned once the stand is fully paid: on the full price.
     if (access.financeOn && dev.moneyHeldBy === "agency_trust" && dev.commissionTiming === "fully_paid" && st && st.balance <= 0 && !s.commissionMoved) {
       await postFullyPaidCommission(ctx, access, s, dev, args.date);
@@ -650,6 +668,7 @@ export const reverseDevPayment = mutation({
     if (!reason) throw new ConvexError("Give a reason");
     await ctx.db.patch(p._id, { reversedAt: Date.now(), reversedByUserId: access.user._id, reverseReason: reason });
     await recomputeStand(ctx, p.standId);
+    await reverseAgentCommission(ctx, p.standId, p.number);
     await devAudit(ctx, access, { action: "dev.payment_reverse", description: `Reversed ${p.number}: ${reason}`, targetType: "devPayment", targetId: p._id, targetLabel: p.number });
   },
 });
@@ -960,6 +979,7 @@ export const runForOrg = internalMutation({
     for (const s of reserved) {
       await ctx.db.patch(s._id, { status: "available", reservedFor: undefined, updatedAt: Date.now() });
       await logStandEvent(ctx, null, s, "released", { from: "reserved", to: "available", note: `Reservation for ${s.reservedFor?.name ?? "buyer"} ran out` });
+      await notifyStandChange(ctx, s, "available");
     }
     // Another agency's hold past its date: the stand is available again (2.1).
     const held = (
@@ -971,6 +991,7 @@ export const runForOrg = internalMutation({
     for (const s of held) {
       await ctx.db.patch(s._id, { status: "available", external: undefined, updatedAt: Date.now() });
       await logStandEvent(ctx, null, s, "status", { from: "held_other", to: "available", note: "Other agency's hold ran out" });
+      await notifyStandChange(ctx, s, "available");
     }
     const sales = await ctx.db
       .query("finStands")

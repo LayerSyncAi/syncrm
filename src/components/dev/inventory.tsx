@@ -91,6 +91,7 @@ export function StandTile({
     stand.external?.agency ? `By ${stand.external.agency}` : "",
     stand.agentName ? `Agent: ${stand.agentName}` : "",
     stand.sizeSqm ? `${stand.sizeSqm} m²` : "",
+    stand.interested.length ? `${stand.interested.length} interested: ${stand.interested.join(", ")}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -109,6 +110,11 @@ export function StandTile({
     >
       {overdue && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-danger" aria-label="Overdue" />}
       {selected && <CheckCircle2 className="absolute left-1 top-1 h-3.5 w-3.5 text-primary-600" aria-hidden />}
+      {stand.interested.length > 0 && stand.status !== "sold" && (
+        <span className="absolute bottom-1 right-1 rounded-full bg-primary-600 px-1 text-[10px] font-semibold leading-4 text-white" aria-label={`${stand.interested.length} interested`}>
+          {stand.interested.length}
+        </span>
+      )}
       <span className="max-w-full truncate text-sm font-semibold">{stand.number}</span>
       <span className="max-w-full truncate text-[11px] opacity-80">{tileLine(stand, currency)}</span>
     </button>
@@ -275,6 +281,114 @@ function DeveloperCheck({ stand, development }: { stand: InventoryStand; develop
 }
 
 /**
+ * Who is interested in the stand (3.2), and open Stand leads that fit it
+ * (3.4), each with a WhatsApp button and a ready message.
+ */
+function StandInterest({ stand, development, canManage }: { stand: InventoryStand; development: InventoryDevelopment; canManage: boolean }) {
+  const data = useQuery(api.dev.crm.standLeads, { standId: stand._id });
+  const add = useMutation(api.dev.crm.addInterest);
+  const remove = useMutation(api.dev.crm.removeInterest);
+  const [adding, setAdding] = React.useState(false);
+  const [name, setName] = React.useState("");
+  const [phone, setPhone] = React.useState("");
+  const [note, setNote] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const free = stand.status === "available";
+  const text = (who: string) =>
+    free
+      ? `Hi ${who.split(" ")[0]}, stand ${stand.number} in ${development.name}${stand.sizeSqm ? ` (${stand.sizeSqm} m²)` : ""} is available at ${money(stand.price, development.currency)}. Would you like to reserve it?`
+      : `Hi ${who.split(" ")[0]}, about stand ${stand.number} in ${development.name}.`;
+  const wa = (who: string, ph: string) => {
+    const href = whatsAppHref(ph);
+    return href ? (
+      <a href={`${href}?text=${encodeURIComponent(text(who))}`} target="_blank" rel="noopener noreferrer" className="rounded p-1 text-primary-ink hover:bg-surface-2" aria-label={`WhatsApp ${who}`}>
+        <MessageCircle className="h-4 w-4" />
+      </a>
+    ) : null;
+  };
+  const save = async () => {
+    setError(null);
+    if (!name.trim()) return setError("Enter their name.");
+    setBusy(true);
+    try {
+      await add({ standId: stand._id, name: name.trim(), phone: phone.trim() || undefined, note: note.trim() || undefined });
+      setName("");
+      setPhone("");
+      setNote("");
+      setAdding(false);
+    } catch (e) {
+      setError(getErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (data === undefined) return null;
+  return (
+    <div className="space-y-2 rounded-[10px] border border-border p-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium">{data.interested.length ? `${data.interested.length} interested` : "Interested"}</p>
+        {!adding && (
+          <Button variant="ghost" size="sm" onClick={() => setAdding(true)}>
+            Add someone
+          </Button>
+        )}
+      </div>
+      {data.interested.map((i) => (
+        <div key={i._id} className="flex items-center gap-2 text-sm">
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-medium">{i.name}</span>
+            <span className="text-text-muted">
+              {i.phone ? ` · ${i.phone}` : ""} · {i.agentName}
+              {i.note ? ` · ${i.note}` : ""}
+            </span>
+          </span>
+          {wa(i.name, i.phone)}
+          {i.canRemove && (
+            <button type="button" className="rounded p-1 text-text-muted hover:text-danger" onClick={() => remove({ interestId: i._id }).catch((e) => setError(getErrorMessage(e)))} aria-label={`Remove ${i.name}`}>
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      ))}
+      {adding && (
+        <div className="space-y-2">
+          <FormError message={error} />
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label="Name" />
+            <Input placeholder="Phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} aria-label="Phone" />
+            <Input placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" />
+          </div>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={save} disabled={busy}>
+              {busy ? "Saving..." : "Save"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setAdding(false)} disabled={busy}>
+              Cancel
+            </Button>
+          </div>
+          {data.crm && <p className="text-xs text-text-muted">They also become a SynCRM lead with a Stand interest{canManage ? "" : ", assigned to you"}.</p>}
+        </div>
+      )}
+      {free && data.fitting.length > 0 && (
+        <div className="space-y-1 border-t border-border pt-2">
+          <p className="text-xs text-text-muted">Leads whose wishes fit this stand</p>
+          {data.fitting.map((l) => (
+            <div key={l.leadId} className="flex items-center gap-2 text-sm">
+              <Link href={`/app/leads/${l.leadId}`} className="min-w-0 flex-1 truncate font-medium hover:underline">
+                {l.name}
+                <span className="font-normal text-text-muted"> · {l.agentName}</span>
+              </Link>
+              {wa(l.name, l.phone)}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * Everything one stand allows, in one modal. An available stand opens on
  * its details (5.3) with Reserve and Sell; a reserved one with Release and
  * Sell; a sold one with the buyer's position; another agency's with Set
@@ -293,6 +407,7 @@ export function StandPanel({
   onEdit,
   onTakePayment,
   onSold,
+  fromLead,
 }: {
   stand: InventoryStand;
   sale: SoldSale | null;
@@ -307,10 +422,16 @@ export function StandPanel({
   onEdit: () => void;
   onTakePayment: () => void;
   onSold: (info: SoldInfo) => void;
+  /** Opened from a Won SynCRM deal (3.3): straight to Sell, with the buyer filled in. */
+  fromLead?: { leadId: Id<"leads">; name: string; phone: string; email: string; contactId: Id<"contacts"> };
 }) {
-  const [mode, setMode] = React.useState<"view" | "reserve" | "sell">("view");
+  const [mode, setMode] = React.useState<"view" | "reserve" | "sell">(fromLead ? "sell" : "view");
   const [draft, setDraft] = React.useState<BuyerDraft>(() =>
-    stand.reservedFor ? { name: stand.reservedFor.name, phone: stand.reservedFor.phone ?? "", email: "", contactId: stand.reservedFor.contactId } : { name: "", phone: "", email: "" }
+    fromLead
+      ? { name: fromLead.name, phone: fromLead.phone, email: fromLead.email, contactId: fromLead.contactId }
+      : stand.reservedFor
+        ? { name: stand.reservedFor.name, phone: stand.reservedFor.phone ?? "", email: "", contactId: stand.reservedFor.contactId }
+        : { name: "", phone: "", email: "" }
   );
   const [showHistory, setShowHistory] = React.useState(false);
   const release = useMutation(api.dev.inventory.release);
@@ -356,6 +477,7 @@ export function StandPanel({
         canManage={canManage}
         draft={draft}
         setDraft={setDraft}
+        leadId={fromLead?.leadId}
         onBack={() => setMode(stand.status === "available" ? "reserve" : "view")}
         backLabel={stand.status === "available" ? "Reserve instead" : "Back"}
         onClose={onClose}
@@ -465,6 +587,7 @@ export function StandPanel({
         )}
         {stand.status === "available" && (facts.length > 0 ? <Facts items={facts} /> : <p className="text-sm text-text-muted">No details yet.</p>)}
         {stand.status === "available" && <DeveloperCheck stand={stand} development={development} />}
+        {stand.status !== "sold" && <StandInterest stand={stand} development={development} canManage={canManage} />}
         <div className="flex flex-wrap items-center gap-2">
           {canManage && (
             <Button variant="ghost" size="sm" className="gap-1" onClick={onEdit}>
@@ -633,6 +756,7 @@ function SellForm({
   canManage,
   draft,
   setDraft,
+  leadId,
   onBack,
   backLabel,
   onClose,
@@ -645,6 +769,7 @@ function SellForm({
   canManage: boolean;
   draft: BuyerDraft;
   setDraft: (d: BuyerDraft) => void;
+  leadId?: Id<"leads">;
   onBack: () => void;
   backLabel: string;
   onClose: () => void;
@@ -732,6 +857,7 @@ function SellForm({
         buyerPhone: draft.phone.trim() || undefined,
         buyerEmail: draft.email.trim() || undefined,
         agentUserId: agentId ? (agentId as Id<"users">) : undefined,
+        leadId,
         price: canManage && p !== stand.price && !(editRows && terms) ? p : undefined,
         planId: terms ? (planId as Id<"devPlans">) : undefined,
         planOptions: terms && !editRows ? { start: depositDue, firstDue, months: Number.isFinite(n) ? n : undefined, payInFull } : undefined,

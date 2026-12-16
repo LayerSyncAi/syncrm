@@ -467,6 +467,8 @@ function storageRefsFor(table: PurgeTable, row: OrgRow): string[] {
       return (row as Doc<"brochures">).photos.filter(isStorageRef);
     case "stayDocuments":
       return [(row as Doc<"stayDocuments">).storageId];
+    case "finDevelopments":
+      return ((row as Doc<"finDevelopments">).planFiles ?? []).map((f) => f.storageId);
     case "stayMaintenance":
       return (row as Doc<"stayMaintenance">).photos;
     case "stayInspections":

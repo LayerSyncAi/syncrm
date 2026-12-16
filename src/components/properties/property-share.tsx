@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { propertyShareToasts } from "@/lib/toast";
 import { Loader2, Share2, X, CheckCircle, XCircle, Clock } from "lucide-react";
+import { interestLabel } from "@/lib/leads/interest";
 
 interface PropertyShareProps {
   propertyId: Id<"properties">;
@@ -162,7 +163,7 @@ export function PropertyShare({ propertyId, currentUserId }: PropertyShareProps)
                   placeholder="Choose a lead..."
                   options={agentLeads.map((lead) => ({
                     value: lead._id,
-                    label: `${lead.fullName} — ${lead.interestType === "buy" ? "Buying" : "Renting"} (${lead.stageName})`,
+                    label: `${lead.fullName} — ${interestLabel(lead.interestType)} (${lead.stageName})`,
                   }))}
                 />
               )}

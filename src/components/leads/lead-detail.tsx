@@ -23,6 +23,9 @@ import { PropertyViewModal } from "@/components/leads/property-view-modal";
 import { LeadEditModal } from "@/components/leads/lead-edit-modal";
 import { leadToasts, activityToasts, propertyToasts } from "@/lib/toast";
 import { type ActivityType } from "@/lib/activity-types";
+import { interestLabel } from "@/lib/leads/interest";
+import { openStandSale } from "@/lib/leads/stand-sale";
+import { LeadStands } from "@/components/leads/lead-stands";
 
 const PropertySuggestions = lazy(() =>
   import("./property-suggestions").then((m) => ({ default: m.PropertySuggestions }))
@@ -156,7 +159,7 @@ export function LeadDetail({ leadId }: LeadDetailProps) {
     const stage = stages?.find((s) => s._id === newStageId);
     try {
       const parsedDealValue = dealValue ? parseFloat(dealValue.replace(/[^0-9.]/g, "")) : undefined;
-      await moveStage({
+      const result = await moveStage({
         leadId,
         stageId: newStageId,
         closeReason: stage?.isTerminal ? closeReason : undefined,
@@ -164,6 +167,9 @@ export function LeadDetail({ leadId }: LeadDetailProps) {
         dealCurrency: stage?.isTerminal && stage?.terminalOutcome === "won" ? dealCurrency : undefined,
       });
       leadToasts.stageMoved(stage?.name || "new stage");
+
+      // A Stand deal just won: SyncDev's Sell form opens on the stand, prefilled.
+      if (openStandSale(result, router.push)) return;
 
       // Show sibling leads modal when won or under contract
       const isWon = stage?.isTerminal && stage?.terminalOutcome === "won";
@@ -181,7 +187,7 @@ export function LeadDetail({ leadId }: LeadDetailProps) {
         leadToasts.stageMoveFailed(msg || undefined);
       }
     }
-  }, [stages, moveStage, leadId, closeReason, dealValue, dealCurrency]);
+  }, [stages, moveStage, leadId, closeReason, dealValue, dealCurrency, router]);
 
   const handleSaveCloseDetails = useCallback(async () => {
     setIsSavingCloseDetails(true);
@@ -435,6 +441,9 @@ export function LeadDetail({ leadId }: LeadDetailProps) {
       />
 
       <DuplicateWarning email={lead.email} phone={lead.phone} excludeLeadId={leadId} />
+
+      {/* SyncDev stands for this lead (Sync Dev 3.2). Hidden when SyncDev is off. */}
+      <LeadStands leadId={leadId} />
 
       {/* Tab bar with sliding underline. On phones it scrolls sideways
           rather than squeezing the labels into each other. */}
@@ -737,7 +746,7 @@ export function LeadDetail({ leadId }: LeadDetailProps) {
                   <div className="min-w-0 flex-1">
                     <p className="font-medium">{sibling.fullName}</p>
                     <p className="text-xs text-text-muted">
-                      {sibling.interestType === "buy" ? "Buying" : "Renting"} &middot; Stage: {sibling.stageName}
+                      {interestLabel(sibling.interestType)} &middot; Stage: {sibling.stageName}
                     </p>
                     {sibling.properties && sibling.properties.length > 0 && (
                       <p className="text-xs text-text-muted mt-0.5">

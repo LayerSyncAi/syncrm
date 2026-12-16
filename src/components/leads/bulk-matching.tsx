@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import { StaggeredDropDown } from "@/components/ui/staggered-dropdown";
 import { bulkMatchToasts } from "@/lib/toast";
+import { interestLabel } from "@/lib/leads/interest";
 
 // #30: Bulk matching animations
 const bulkStatContainerVariants = {
@@ -277,7 +278,7 @@ export function BulkMatching({ open, onClose, selectedLeadIds }: BulkMatchingPro
                     <p className="font-medium text-sm">{result.lead.fullName}</p>
                     <div className="flex flex-wrap gap-1 mt-1">
                       <Badge className="text-[10px]">
-                        {result.lead.interestType === "buy" ? "Buying" : "Renting"}
+                        {interestLabel(result.lead.interestType)}
                       </Badge>
                       {result.lead.preferredAreas.slice(0, 2).map((area) => (
                         <Badge key={area} variant="secondary" className="text-[10px]">

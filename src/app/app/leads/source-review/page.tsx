@@ -26,6 +26,7 @@ import {
   type LeadSource,
 } from "@/lib/lead-sources";
 import { leadToasts } from "@/lib/toast";
+import { interestLabel } from "@/lib/leads/interest";
 
 const sectionVariants = {
   hidden: {},
@@ -205,7 +206,7 @@ export default function LeadSourceReviewPage() {
                           {lead.phone || lead.email || "—"}
                         </TableCell>
                         <TableCell className="text-sm text-text-muted">
-                          {lead.interestType === "rent" ? "Renting" : "Buying"}
+                          {interestLabel(lead.interestType)}
                         </TableCell>
                         <TableCell className="text-sm text-text-muted">
                           {lead.ownerName}

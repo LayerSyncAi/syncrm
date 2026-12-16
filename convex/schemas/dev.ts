@@ -32,6 +32,8 @@ export const devTables = {
         // The buyer as a contact, and the agent the hold is for (3.1).
         contactId: v.optional(v.id("contacts")),
         agentUserId: v.optional(v.id("users")),
+        // The buyer's SynCRM deal, when the agency has SynCRM (3.3).
+        leadId: v.optional(v.id("leads")),
       })
     ),
     // Another agency's sale or hold, or the developer withholding it (2.1).
@@ -48,6 +50,8 @@ export const devTables = {
     phaseKey: v.optional(v.string()),
     typeKey: v.optional(v.string()),
     premiumPct: v.optional(v.number()),
+    // The stand-list upload that added it (4.2), so an upload can be undone.
+    importId: v.optional(v.id("devStandImports")),
     saleId: v.optional(v.id("finStands")),
     notes: v.optional(v.string()),
     createdAt: v.number(),
@@ -117,6 +121,69 @@ export const devTables = {
     at: v.number(),
   })
     .index("by_stand", ["standId"])
+    .index("by_development", ["developmentId"])
+    .index("by_org", ["orgId"]),
+
+  // Who is interested in which stand (3.2). Works without SynCRM; with it,
+  // each person is also a SynCRM lead with a Stand interest.
+  devStandInterests: defineTable({
+    orgId: v.id("organizations"),
+    developmentId: v.id("finDevelopments"),
+    standId: v.id("devStands"),
+    contactId: v.id("contacts"),
+    leadId: v.optional(v.id("leads")),
+    name: v.string(),
+    phone: v.optional(v.string()),
+    agentUserId: v.optional(v.id("users")),
+    note: v.optional(v.string()),
+    createdByUserId: v.id("users"),
+    createdAt: v.number(),
+  })
+    .index("by_stand", ["standId"])
+    .index("by_development", ["developmentId"])
+    .index("by_lead", ["leadId"])
+    .index("by_contact", ["contactId"])
+    .index("by_org", ["orgId"]),
+
+  // An agent's share of the agency's commission on a stand sale (3.5), one
+  // row each time the agency earns commission: on each payment, or once
+  // when the stand is fully paid, as the development says.
+  devAgentCommissions: defineTable({
+    orgId: v.id("organizations"),
+    developmentId: v.id("finDevelopments"),
+    saleId: v.id("finStands"),
+    agentUserId: v.id("users"),
+    date: v.string(),
+    // The receipt it came from, or "fully paid".
+    reference: v.string(),
+    currency: finCurrency,
+    // The stand-price part of the payment, the agency's commission on it,
+    // and the agent's share of that commission.
+    base: v.number(),
+    agencyCommission: v.number(),
+    agentPct: v.number(),
+    amount: v.number(),
+    commissionConfigId: v.optional(v.id("commissionConfigs")),
+    status: v.union(v.literal("pending"), v.literal("paid"), v.literal("reversed")),
+    paidAt: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index("by_sale", ["saleId"])
+    .index("by_agent", ["agentUserId"])
+    .index("by_org", ["orgId"]),
+
+  // One stand-list upload (4.2), so it can be undone as a whole.
+  devStandImports: defineTable({
+    orgId: v.id("organizations"),
+    developmentId: v.id("finDevelopments"),
+    fileName: v.string(),
+    // "upload" for a spreadsheet, "ai" for a plan read by AI (4.3).
+    source: v.union(v.literal("upload"), v.literal("ai")),
+    added: v.number(),
+    undoneAt: v.optional(v.number()),
+    createdByUserId: v.id("users"),
+    createdAt: v.number(),
+  })
     .index("by_development", ["developmentId"])
     .index("by_org", ["orgId"]),
 };
