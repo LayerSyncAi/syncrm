@@ -97,11 +97,12 @@ export function checkTerms(t: PlanTerms): string | null {
   return null;
 }
 
-/** Spread `total` over `n` rows of whole cents, the last absorbing rounding. */
+/** Spread `total` over `n` rows of whole cents, the last absorbing rounding. Works in cents to avoid float drift. */
 function spread(total: number, n: number): number[] {
   if (n <= 0) return [];
-  const each = Math.floor((total / n) * 100) / 100;
-  return Array.from({ length: n }, (_, i) => (i === n - 1 ? round2(total - each * (n - 1)) : round2(each)));
+  const cents = Math.round(total * 100);
+  const each = Math.floor(cents / n);
+  return Array.from({ length: n }, (_, i) => (i === n - 1 ? cents - each * (n - 1) : each) / 100);
 }
 
 /**
@@ -116,7 +117,9 @@ export function generateSchedule(
   opts: { start: string; firstDue: string; months?: number; payInFull?: boolean; deposit?: number }
 ): GeneratedSchedule {
   if (!DATE_RE.test(opts.start) || !DATE_RE.test(opts.firstDue)) throw new Error("Pick valid dates");
-  let price = round2(standPrice * (1 + (t.priceAdjustPct ?? 0) / 100));
+  // Paid in full: the cash price after the discount. On terms: the terms price.
+  const price = opts.payInFull ? round2(standPrice * (1 - (t.cashDiscountPct ?? 0) / 100)) : round2(standPrice * (1 + (t.priceAdjustPct ?? 0) / 100));
+  // Fees as a % are on the price the buyer actually pays.
   const fees: ScheduleRow[] = t.fees
     .map((f) => ({ label: f.label.trim(), amount: round2((f.amount ?? 0) + (price * (f.pct ?? 0)) / 100) }))
     .filter((f) => f.amount > 0)
@@ -124,7 +127,6 @@ export function generateSchedule(
   const totalFees = round2(fees.reduce((a, f) => a + f.amount, 0));
 
   if (opts.payInFull) {
-    price = round2(standPrice * (1 - (t.cashDiscountPct ?? 0) / 100));
     const rows: ScheduleRow[] = [{ dueDate: opts.start, amount: price, label: "Full payment", kind: "plan" }, ...fees];
     return { price, rows, deposit: price, monthly: 0, totalInterest: 0, totalFees, total: round2(price + totalFees) };
   }
@@ -153,13 +155,16 @@ export function generateSchedule(
       interest = spread(round2((principal * yearly * n) / 1200), n);
     } else if (yearly > 0 && t.interestMethod === "reducing") {
       // Equal payments; each month's interest is on the balance still owed.
+      // The payment is worked out again each month on what is left, so
+      // rounding never piles up in the last instalment.
       const r = yearly / 1200;
-      const payment = round2((principal * r) / (1 - Math.pow(1 + r, -n)));
       let balance = principal;
       interest = [];
       for (let i = 0; i < n; i++) {
+        const left = n - i;
+        const payment = round2((balance * r) / (1 - Math.pow(1 + r, -left)));
         const int = round2(balance * r);
-        const cap = i === n - 1 ? balance : round2(payment - int);
+        const cap = i === n - 1 ? balance : Math.min(balance, round2(payment - int));
         capital[i] = cap;
         interest.push(int);
         balance = round2(balance - cap);
@@ -185,14 +190,15 @@ export function capitalOf(rows: Array<{ amount: number; kind?: string; interest?
 
 /**
  * The part of a new payment that pays off stand price, for commission (1.3).
- * Money is allocated oldest row first, as statements do. Plan interest and
- * once-off fees earn no commission; late-payment interest rows are treated
- * as before.
+ * Money is allocated oldest row first, as statements do. Plan interest,
+ * late-payment interest and once-off fees earn no commission (plan interest
+ * does when the plan says so).
  */
 export function capitalShare(
   schedule: Array<{ dueDate: string; amount: number; kind?: string; interest?: number }>,
   paidBefore: number,
-  amount: number
+  amount: number,
+  opts: { includePlanInterest?: boolean } = {}
 ): number {
   let skip = round2(Math.max(0, paidBefore));
   let left = round2(amount);
@@ -207,7 +213,8 @@ export function capitalShare(
     const take = Math.min(open, left);
     left = round2(left - take);
     const kind = r.kind ?? "plan";
-    const share = kind === "fee" ? 0 : kind === "plan" && r.interest ? (r.amount - r.interest) / r.amount : 1;
+    // Fees and late-payment interest earn no commission; plan interest only when the plan says so.
+    const share = kind === "fee" || kind === "interest" ? 0 : r.interest && !opts.includePlanInterest ? (r.amount - r.interest) / r.amount : 1;
     capital += take * share;
   }
   // Paid beyond the plan counts as price.

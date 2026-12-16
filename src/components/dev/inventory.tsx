@@ -899,6 +899,11 @@ function SellForm({
     >
       <div className="space-y-4">
         <FormError message={error} />
+        {!canManage && plans && plans.length === 0 && (
+          <p className="rounded-lg bg-[var(--status-warning-bg)] p-3 text-sm text-[var(--status-warning-fg)]">
+            There is no payment plan for this development yet. Ask a sales manager to add one, or to make this sale.
+          </p>
+        )}
         {plans && plans.length > 0 && (
           <div className="space-y-2">
             <Label>Payment plan</Label>
@@ -917,7 +922,7 @@ function SellForm({
                   {x.terms.name}
                 </option>
               ))}
-              <option value="">No saved plan: deposit and monthly payments</option>
+              {canManage && <option value="">No saved plan: deposit and monthly payments</option>}
             </Select>
             {plan && <p className="text-xs text-text-muted">{plan.summary}</p>}
           </div>

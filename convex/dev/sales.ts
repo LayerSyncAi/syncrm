@@ -440,7 +440,12 @@ export async function upsertBuyer(
   access: { user: Doc<"users">; orgId: Id<"organizations"> },
   b: { contactId?: Id<"contacts">; name: string; email?: string; phone?: string }
 ): Promise<Id<"contacts"> | undefined> {
-  if (b.contactId) return b.contactId;
+  if (b.contactId) {
+    // Only a contact in this agency.
+    const c = await ctx.db.get(b.contactId);
+    if (!c || c.orgId !== access.orgId) throw new ConvexError("Contact not found");
+    return c._id;
+  }
   const name = b.name.trim();
   if (!name) return undefined;
   const email = b.email?.trim().toLowerCase();
@@ -494,7 +499,8 @@ export const createStand = mutation({
     const inv = (await ctx.db.query("devStands").withIndex("by_development", (q) => q.eq("developmentId", args.developmentId)).collect()).find(
       (x) => x.number.toLowerCase() === args.standNumber.trim().toLowerCase()
     );
-    if (inv && isExternal(inv.status)) throw new ConvexError(`Stand ${inv.number} is marked as someone else's. Set it to Available first.`);
+    const today = await todayForOrg(ctx, access.orgId);
+    if (inv && isExternal(effectiveStatus(inv, today))) throw new ConvexError(`Stand ${inv.number} is marked as someone else's. Set it to Available first.`);
     const rows = schedule ?? (plan ? buildPlan(args.price, plan.deposit, plan.depositDue, plan.count, plan.firstDue) : []);
     const buyerContactId = await upsertBuyer(ctx, access, { contactId: args.buyerContactId, name: args.buyerName, email: args.buyerEmail, phone: args.buyerPhone });
     const id = await insertStand(ctx, access, { ...rest, buyerContactId, schedule: rows });
@@ -727,7 +733,8 @@ async function statementData(ctx: Ctx, access: { orgId: Id<"organizations">; org
   return {
     agency: { ...agencyOf(access.org), vatNumber: access.org.vatNumber ?? "" },
     stand: { _id: s._id, standNumber: s.standNumber, status: s.status, currency: s.currency, price: s.price, deposit, openingPaid: s.openingPaid, devStandId: s.devStandId ?? null },
-    development: { _id: dev._id, name: dev.name, developerName: dev.developerName, moneyHeldBy: dev.moneyHeldBy, interestPctPerMonth: dev.interestPctPerMonth ?? 0 },
+    // The late-payment rate that applies to this sale: its plan's, else the development's.
+    development: { _id: dev._id, name: dev.name, developerName: dev.developerName, moneyHeldBy: dev.moneyHeldBy, interestPctPerMonth: lateRate(s, dev) },
     buyer: { name: s.buyerName, email: s.buyerEmail ?? "", phone: s.buyerPhone ?? "", contactId: s.buyerContactId ?? null },
     interest: round2(s.schedule.filter((r) => r.kind === "interest").reduce((a, r) => a + r.amount, 0)),
     // The plan as signed (1.2) and its interest and fees (1.3).
