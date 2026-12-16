@@ -282,6 +282,22 @@ export function isOverdue(c: { dueDate: string; amount: number; amountPaid: numb
 }
 
 /**
+ * What these charges have in arrears today, by currency, on the same rule as
+ * the staff Arrears page. The landlord portal uses it too, so both show the
+ * same number (and both pick up a grace period when one is added to isOverdue).
+ */
+export function arrearsByCurrency(
+  charges: Array<{ dueDate: string; amount: number; amountPaid: number; status: string; currency: StayCurrency }>,
+  today: string
+): CurrencyTotals {
+  const totals: CurrencyTotals = {};
+  for (const c of charges) {
+    if (isOverdue(c, today)) addTo(totals, c.currency, outstanding(c));
+  }
+  return totals;
+}
+
+/**
  * Which reminder to send for an overdue charge: the largest interval reached
  * that has not gone out yet. Intervals skipped while the job was down are
  * marked sent too, so a tenant never gets three emails in one morning.
