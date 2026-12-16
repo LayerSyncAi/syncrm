@@ -5,6 +5,8 @@
  *   - RESEND_API_KEY: API key from https://resend.com (format: re_...)
  *   - EMAIL_FROM:     Sender address using a domain verified in Resend so
  *                     Gmail accepts the message (SPF/DKIM/DMARC must align).
+ *                     Without it we send from SyncEstate's own default address
+ *                     (lib/emailFrom.ts), never a client's domain.
  *
  * Without a real API key, emails are logged to the console for development.
  *
@@ -26,6 +28,8 @@ import {
   detailCard,
   escapeHtml,
 } from "./emailLayout";
+import { siteUrl as getSiteUrl } from "./lib/siteUrl";
+import { emailFrom } from "./lib/emailFrom";
 
 export interface EmailSendResult {
   success: boolean;
@@ -55,8 +59,6 @@ export interface EmailOptions {
   attachments?: Array<{ filename: string; content: string }>;
 }
 
-const DEFAULT_FROM = "Syncrm <admin@accesshealthcare.co.zw>";
-
 function isUsableApiKey(key: string | undefined): key is string {
   // Skip placeholders like `re_[your_key]` that appear in env templates.
   return !!key && !key.startsWith("re_[");
@@ -72,7 +74,7 @@ export async function sendEmail(
   log?: EmailLogContext
 ): Promise<EmailSendResult> {
   const resendApiKey = process.env.RESEND_API_KEY;
-  const emailFrom = process.env.EMAIL_FROM || DEFAULT_FROM;
+  const from = emailFrom();
 
   let result: EmailSendResult;
   let status: "sent" | "failed" | "dev_logged";
@@ -91,7 +93,7 @@ export async function sendEmail(
       const { Resend } = await import("resend");
       const resend = new Resend(resendApiKey);
       const { data, error } = await resend.emails.send({
-        from: emailFrom,
+        from,
         to: options.to,
         subject: options.subject,
         html: options.html,
@@ -122,7 +124,7 @@ export async function sendEmail(
     try {
       await ctx.runMutation(internal.logs.recordEmailInternal, {
         to: options.to,
-        from: emailFrom,
+        from,
         subject: options.subject,
         kind: log.kind,
         status,
@@ -209,7 +211,7 @@ export async function sendStaffSignInEmail(
   },
   log: Omit<EmailLogContext, "kind">
 ): Promise<boolean> {
-  const siteUrl = process.env.SITE_URL || "http://localhost:3000";
+  const siteUrl = getSiteUrl();
   const loginUrl = `${siteUrl}/login`;
   const { accent, tint } = ACCENTS.blue;
   const invite = args.reason === "invite";
@@ -258,7 +260,7 @@ export async function sendAlertEmail(
   ctx: ActionCtx,
   log: EmailLogContext
 ): Promise<EmailSendResult> {
-  const siteUrl = process.env.SITE_URL || "http://localhost:3000";
+  const siteUrl = getSiteUrl();
   const url = `${siteUrl}${args.href ?? "/app/hub"}`;
   const { accent, tint } = ACCENTS.blue;
   const content =
