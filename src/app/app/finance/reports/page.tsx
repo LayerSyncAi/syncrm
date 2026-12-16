@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useConvex, useQuery } from "convex/react";
-import { BookOpen, FileBarChart, FileSpreadsheet, FileText, Lock } from "lucide-react";
+import { BookOpen, Download, FileBarChart, FileSpreadsheet, FileText, Lock } from "lucide-react";
 import { api } from "../../../../../convex/_generated/api";
 import { Id } from "../../../../../convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,8 @@ import {
   type FinCurrency,
 } from "@/lib/finance/format";
 import { cn } from "@/lib/utils";
+import { downloadAccountStatement } from "@/lib/finance/statement";
+import { accountLabel } from "../../../../../convex/finance/documents";
 
 type ReportKey = "schedule" | "cashbook" | "trust" | "income" | "debtors" | "commission" | "stands" | "developer";
 
@@ -88,6 +90,7 @@ const CASHBOOK_COLS: Col[] = [
   { key: "number", label: "Number" },
   { key: "description", label: "Description" },
   { key: "party", label: "Paid by or to" },
+  { key: "forWhat", label: "For" },
   { key: "currency", label: "Currency" },
   { key: "moneyIn", label: "Money in", kind: "money" },
   { key: "moneyOut", label: "Money out", kind: "money" },
@@ -104,6 +107,7 @@ function toExport(t: RTable, formatted = false) {
 }
 
 export default function FinanceReportsPage() {
+  const convex = useConvex();
   const fin = useQuery(api.finance.settings.get);
   const staff = !!fin?.role.isStaff;
 
@@ -180,11 +184,11 @@ export default function FinanceReportsPage() {
         return {
           columns: CASHBOOK_COLS,
           rows: [
-            { date: from, number: "", description: "Opening balance", party: "", currency: c, moneyIn: null, moneyOut: null, balance: cashBook.opening },
+            { date: from, number: "", description: "Opening balance", party: "", forWhat: "", currency: c, moneyIn: null, moneyOut: null, balance: cashBook.opening },
             ...cashBook.rows.map((r) => ({ ...r, currency: c })),
           ],
           summary: [
-            { label: "Account", value: `${cashBook.account.name} (${c})` },
+            { label: "Account", value: accountLabel(cashBook.account.name, c) },
             { label: "Opening balance", value: money(cashBook.opening, c) },
             { label: "Money in", value: money(mIn, c) },
             { label: "Money out", value: money(mOut, c) },
@@ -421,6 +425,19 @@ export default function FinanceReportsPage() {
     }
   };
 
+  const exportCashBookPdf = async () => {
+    if (!cashBook) return;
+    setBusy(true);
+    try {
+      const logo = (await convex.query(api.branding.get, {}).catch(() => null))?.logoUrl;
+      await downloadAccountStatement("pdf", cashBook, { from, to, printedOn: today }, logo);
+    } catch (e) {
+      animatedToast.error("Could not create the PDF", { description: getErrorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const needsRange = report === "schedule" || report === "cashbook" || report === "income" || report === "commission";
 
   return (
@@ -438,6 +455,12 @@ export default function FinanceReportsPage() {
               <FileText className="h-4 w-4" />
               Export for QuickBooks or Pastel
             </Button>
+            {report === "cashbook" && (
+              <Button variant="secondary" className="gap-2" onClick={exportCashBookPdf} disabled={!cashBook || busy}>
+                <Download className="h-4 w-4" />
+                PDF
+              </Button>
+            )}
             <Button className="gap-2" onClick={exportExcel} disabled={!built || busy}>
               <FileSpreadsheet className="h-4 w-4" />
               {busy ? "Preparing..." : "Excel"}
@@ -471,7 +494,8 @@ export default function FinanceReportsPage() {
               <Select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
                 {accounts.map((a) => (
                   <option key={a._id} value={a._id}>
-                    {a.name} ({a.currency}){a.isActive ? "" : ", closed"}
+                    {accountLabel(a.name, a.currency)}
+                    {a.isActive ? "" : ", closed"}
                   </option>
                 ))}
               </Select>
@@ -611,7 +635,7 @@ function AuditorPackModal({
         title: "Year-end auditor pack",
         subtitle: `${periodLabel(start, true)} to ${periodLabel(end, true)}`,
         summary: books.map((b) => ({
-          label: `${b.account.name} (${b.account.currency})`,
+          label: accountLabel(b.account.name, b.account.currency),
           value: `Opening ${money(b.opening, b.account.currency)}, closing ${money(b.closing, b.account.currency)}`,
         })),
         tables: [

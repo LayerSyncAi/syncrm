@@ -23,6 +23,7 @@ import {
 } from "./core";
 import { isValidPeriod } from "../stay/ledger";
 import { finAccountType, finCurrency } from "../schemas/finance";
+import { agencyOf } from "../stay/shared";
 
 /** Seed defaults on first open. Safe to call every time. */
 export const init = mutation({
@@ -58,6 +59,7 @@ export const get = query({
       categories: categories.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "income" ? -1 : 1)),
       today: await todayForOrg(ctx, access.orgId),
       role: { isDirector: access.isDirector, isStaff: access.isStaff, canApprove: access.canApprove },
+      agency: { ...agencyOf(access.org), vatNumber: access.org.vatNumber ?? "" },
     };
   },
 });

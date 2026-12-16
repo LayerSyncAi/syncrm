@@ -4,7 +4,7 @@ import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Camera, Coins, Download, Landmark, Mail, Undo2, Wallet } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Camera, Coins, Download, FileSpreadsheet, Landmark, Mail, Undo2, Wallet } from "lucide-react";
 import { api } from "../../../../../convex/_generated/api";
 import { Id } from "../../../../../convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,8 @@ import { FormError, Section, StatTile, StayPageHeader } from "@/components/stay/
 import { useFinancePdf } from "@/components/finance/use-pdf";
 import type { FinanceDocument } from "@/lib/finance/pdf";
 import { uploadPhoto } from "@/lib/stay-ops/photos";
+import { downloadAccountStatement, downloadTransactionList, listTitle } from "@/lib/finance/statement";
+import { accountLabel } from "../../../../../convex/finance/documents";
 import {
   ACCOUNT_TYPE_LABELS,
   METHOD_OPTIONS,
@@ -60,8 +62,11 @@ function FinanceMoney() {
   const [to, setTo] = React.useState(todayLocal());
   const [search, setSearch] = React.useState("");
   const [debounced, setDebounced] = React.useState("");
-  const [accountId, setAccountId] = React.useState("");
+  // ?account=<id> (an account row on the dashboard or in settings) opens
+  // its transactions.
+  const [accountId, setAccountId] = React.useState(params.get("account") ?? "");
   const [kind, setKind] = React.useState("");
+  const [downloading, setDownloading] = React.useState<"pdf" | "excel" | null>(null);
 
   const [modal, setModal] = React.useState<"in" | "out" | "transfer" | null>(params.get("new") === "in" ? "in" : null);
   const [transferFrom, setTransferFrom] = React.useState<{ accountId: string; amount: number } | null>(null);
@@ -85,6 +90,12 @@ function FinanceMoney() {
           kind: (kind || undefined) as Kind | undefined,
         }
       : "skip"
+  );
+
+  // One account picked: its opening and closing balance, counting transfers.
+  const cashBook = useQuery(
+    api.finance.reports.cashBook,
+    isStaff && validRange && accountId ? { accountId: accountId as Id<"finAccounts">, from, to } : "skip"
   );
 
   const pdf = useFinancePdf();
@@ -148,6 +159,36 @@ function FinanceMoney() {
       };
       return doc;
     });
+
+  const downloadStatement = async (format: "pdf" | "excel") => {
+    setDownloading(format);
+    try {
+      const logo = format === "pdf" ? (await convex.query(api.branding.get, {}).catch(() => null))?.logoUrl : null;
+      const account = fin.accounts.find((a) => a._id === accountId);
+      const printedOn = fin.today;
+      if (account && !kind && !debounced.trim()) {
+        const cb = await convex.query(api.finance.reports.cashBook, { accountId: account._id, from, to });
+        await downloadAccountStatement(format, cb, { from, to, printedOn }, logo);
+      } else {
+        await downloadTransactionList(
+          format,
+          rows ?? [],
+          {
+            agency: fin.agency,
+            from,
+            to,
+            printedOn,
+            title: listTitle({ kind, accountName: account ? accountLabel(account.name, account.currency) : undefined, search: debounced.trim(), from, to }),
+          },
+          logo
+        );
+      }
+    } catch (e) {
+      animatedToast.error("Could not create the download", { description: getErrorMessage(e) });
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   const reverseBlock = (r: Row): string | null => {
     if (r.reversed) return "Already reversed";
@@ -292,7 +333,7 @@ function FinanceMoney() {
                   <option value="">All accounts</option>
                   {fin.accounts.map((a) => (
                     <option key={a._id} value={a._id}>
-                      {a.name} ({a.currency})
+                      {accountLabel(a.name, a.currency)}
                     </option>
                   ))}
                 </Select>
@@ -316,10 +357,42 @@ function FinanceMoney() {
             {!validRange && <p className="mt-2 text-sm text-danger">The start date must be on or before the end date.</p>}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <StatTile label="Money in" value={formatTotals(totals.moneyIn)} tone="good" hint="Excluding transfers and reversed items" />
-            <StatTile label="Money out" value={formatTotals(totals.moneyOut)} hint="Excluding transfers and reversed items" />
-            <StatTile label="Items" value={String(rows?.length ?? 0)} />
+          {accountId && cashBook && !kind && !debounced.trim() ? (
+            <div className="grid gap-3 sm:grid-cols-4">
+              <StatTile label="Opening balance" value={money(cashBook.opening, cashBook.account.currency)} />
+              <StatTile
+                label="Money in"
+                value={money(round2(cashBook.rows.reduce((t, r) => t + r.moneyIn, 0)), cashBook.account.currency)}
+                tone="good"
+                hint="Including transfers in"
+              />
+              <StatTile
+                label="Money out"
+                value={money(round2(cashBook.rows.reduce((t, r) => t + r.moneyOut, 0)), cashBook.account.currency)}
+                hint="Including transfers and commission moved out"
+              />
+              <StatTile label="Closing balance" value={money(cashBook.closing, cashBook.account.currency)} />
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <StatTile label="Money in" value={formatTotals(totals.moneyIn)} tone="good" hint="Excluding transfers and reversed items" />
+              <StatTile label="Money out" value={formatTotals(totals.moneyOut)} hint="Excluding transfers and reversed items" />
+              <StatTile label="Items" value={String(rows?.length ?? 0)} />
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-text-muted">
+              {accountId && !kind && !debounced.trim() ? "Download the account statement:" : "Download what is shown:"}
+            </span>
+            <Button variant="secondary" size="sm" className="gap-1.5" disabled={!!downloading || rows === undefined} onClick={() => downloadStatement("pdf")}>
+              <Download className="h-3.5 w-3.5" />
+              {downloading === "pdf" ? "Preparing..." : "PDF"}
+            </Button>
+            <Button variant="secondary" size="sm" className="gap-1.5" disabled={!!downloading || rows === undefined} onClick={() => downloadStatement("excel")}>
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {downloading === "excel" ? "Preparing..." : "Excel"}
+            </Button>
           </div>
 
           {rows === undefined ? (

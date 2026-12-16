@@ -276,3 +276,115 @@ export function standStatementDocument(d: {
     fileName: `Statement_Stand_${d.stand.standNumber}_${d.buyer.name}`,
   };
 }
+
+/** An account name with its currency, once: "Trust account (USD)". */
+export function accountLabel(name: string, currency: string): string {
+  return new RegExp(`\\b${currency}\\b`).test(name) ? name : `${name} (${currency})`;
+}
+
+type StatementRow = {
+  date: string;
+  number: string;
+  description: string;
+  party: string;
+  forWhat: string;
+  moneyIn: number;
+  moneyOut: number;
+  balance: number;
+};
+
+/** One account for a period, laid out like a bank statement. */
+export function accountStatementDocument(s: {
+  agency: Agency;
+  account: { name: string; type: string; typeLabel: string; currency: string };
+  from: string;
+  to: string;
+  printedOn: string;
+  opening: number;
+  closing: number;
+  rows: StatementRow[];
+}): FinanceDocument {
+  const c = s.account.currency;
+  const moneyIn = s.rows.reduce((t, r) => t + r.moneyIn, 0);
+  const moneyOut = s.rows.reduce((t, r) => t + r.moneyOut, 0);
+  return {
+    agency: s.agency,
+    title: "Account statement",
+    number: `${dateLabel(s.from)} to ${dateLabel(s.to)}`,
+    date: `Printed ${dateLabel(s.printedOn)}`,
+    party: { label: "Account", name: accountLabel(s.account.name, c), lines: [`${s.account.typeLabel}, ${c}`] },
+    facts: [
+      ["Period", `${dateLabel(s.from)} to ${dateLabel(s.to)}`],
+      ["Opening balance", m(s.opening, c)],
+    ],
+    tables: [
+      {
+        head: ["Date", "Number", "Description", "Who", "For", "Money in", "Money out", "Balance"],
+        body: [
+          [dateLabel(s.from), "", "Opening balance", "", "", "", "", m(s.opening, c)],
+          ...s.rows.map((r) => [
+            dateLabel(r.date),
+            r.number,
+            r.description,
+            r.party,
+            r.forWhat,
+            r.moneyIn ? m(r.moneyIn, c) : "",
+            r.moneyOut ? m(r.moneyOut, c) : "",
+            m(r.balance, c),
+          ]),
+        ],
+        alignRight: [5, 6, 7],
+      },
+    ],
+    totals: [
+      ["Opening balance", m(s.opening, c)],
+      ["Money in", m(moneyIn, c)],
+      ["Money out", m(moneyOut, c)],
+      ["Closing balance", m(s.closing, c)],
+    ],
+    fileName: `Statement_${s.account.name}_${s.from}_to_${s.to}`,
+  };
+}
+
+/** Any other filtered view of Money in and out: a list with totals, no running balance. */
+export function transactionListDocument(s: {
+  agency: Agency;
+  title: string;
+  printedOn: string;
+  rows: Array<{ date: string; number: string; description: string; party: string; accounts: string; currency: string; moneyIn: number; moneyOut: number }>;
+}): FinanceDocument {
+  const totals = new Map<string, { in: number; out: number }>();
+  for (const r of s.rows) {
+    const t = totals.get(r.currency) ?? { in: 0, out: 0 };
+    t.in += r.moneyIn;
+    t.out += r.moneyOut;
+    totals.set(r.currency, t);
+  }
+  return {
+    agency: s.agency,
+    title: "Transactions",
+    number: s.title,
+    date: `Printed ${dateLabel(s.printedOn)}`,
+    tables: [
+      {
+        head: ["Date", "Number", "Description", "Who", "Account", "Money in", "Money out"],
+        body: s.rows.map((r) => [
+          dateLabel(r.date),
+          r.number,
+          r.description,
+          r.party,
+          r.accounts,
+          r.moneyIn ? m(r.moneyIn, r.currency) : "",
+          r.moneyOut ? m(r.moneyOut, r.currency) : "",
+        ]),
+        alignRight: [5, 6],
+      },
+    ],
+    totals: [...totals.entries()].flatMap(([cur, t]) => [
+      [`Money in (${cur})`, m(t.in, cur)],
+      [`Money out (${cur})`, m(t.out, cur)],
+    ]) as Array<[string, string]>,
+    notes: [`${s.rows.length} item${s.rows.length === 1 ? "" : "s"}.`],
+    fileName: `Transactions_${s.title}`,
+  };
+}

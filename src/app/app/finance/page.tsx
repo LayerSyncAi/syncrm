@@ -141,7 +141,11 @@ export default function FinanceDashboardPage() {
                     <tbody>
                       {data.accounts.map((a) => (
                         <TableRow key={a._id}>
-                          <TableCell className="font-medium">{a.name}</TableCell>
+                          <TableCell className="font-medium">
+                            <Link href={`/app/finance/money?account=${a._id}`} className="hover:underline">
+                              {a.name}
+                            </Link>
+                          </TableCell>
                           <TableCell>
                             <Badge variant="neutral">{ACCOUNT_TYPE_LABELS[a.type]}</Badge>
                           </TableCell>
@@ -164,7 +168,7 @@ export default function FinanceDashboardPage() {
                 </div>
                 <div className="space-y-3 md:hidden">
                   {data.accounts.map((a) => (
-                    <div key={a._id} className="rounded-[10px] border border-border p-3">
+                    <Link key={a._id} href={`/app/finance/money?account=${a._id}`} className="block rounded-[10px] border border-border p-3 hover:bg-row-hover">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="font-medium">{a.name}</p>
@@ -175,7 +179,7 @@ export default function FinanceDashboardPage() {
                       <p className="mt-1 text-xs text-text-muted">
                         In {money(a.moneyIn, a.currency)}, out {money(a.moneyOut, a.currency)}
                       </p>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               </>
