@@ -145,7 +145,7 @@ export const invoices = query({
     const chain = await leaseChain(ctx, lease);
     const charges = await chargesForLeases(ctx, chain.map((l) => l._id));
     return charges
-      .filter((c) => c.status !== "cancelled")
+      .filter((c) => c.status !== "cancelled" && c.tenantContactId === access.contactId)
       .sort((a, b) => (a.dueDate < b.dueDate ? 1 : -1))
       .map((c) => ({
         _id: c._id,

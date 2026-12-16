@@ -89,7 +89,12 @@ export default function UpcomingInvoicesPage() {
       setConfirming(false);
       setSelected(new Set());
     } catch (e) {
-      setError(getErrorMessage(e));
+      // Earlier parts went through: say so, so nobody sends them twice by hand.
+      setError(
+        raised
+          ? `${raised} invoice${raised === 1 ? " was" : "s were"} raised before this stopped: ${getErrorMessage(e)}`
+          : getErrorMessage(e)
+      );
     } finally {
       setBusy(false);
     }
