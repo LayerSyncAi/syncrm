@@ -95,8 +95,10 @@ export const undoImport = mutation({
         .map((x) => x.devStandId as string | undefined)
         .filter(Boolean)
     );
-    const used = stands.find((s) => s.status !== "available" || s.saleId || sold.has(s._id));
-    if (used) throw new ConvexError(`Stand ${used.number} has been reserved, sold or marked since. Change it back first.`);
+    const everSold = stands.find((s) => s.saleId || sold.has(s._id));
+    if (everSold) throw new ConvexError(`Stand ${everSold.number} has been sold, so this upload can no longer be undone. Remove stands one by one instead.`);
+    const used = stands.find((s) => s.status !== "available");
+    if (used) throw new ConvexError(`Stand ${used.number} has been reserved or marked since. Change it back first.`);
     for (const s of stands) {
       for (const e of await ctx.db.query("devStandEvents").withIndex("by_stand", (q) => q.eq("standId", s._id)).collect()) await ctx.db.delete(e._id);
       for (const i of await ctx.db.query("devStandInterests").withIndex("by_stand", (q) => q.eq("standId", s._id)).collect()) await ctx.db.delete(i._id);

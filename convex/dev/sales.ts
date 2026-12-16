@@ -644,7 +644,7 @@ export const receivePayment = mutation({
     // The agent's share of the agency's commission (3.5), as the agency earns it.
     if (dev.commissionPct > 0) {
       if (dev.commissionTiming === "each_payment") {
-        const base = s.plan?.commissionOnInterest ? amount : capitalShare(s.schedule, s.paidToDate, amount);
+        const base = capitalShare(s.schedule, s.paidToDate, amount, { includePlanInterest: !!s.plan?.commissionOnInterest });
         await recordAgentCommission(ctx, s, dev, { date: args.date, reference: number, base });
       } else if (st && st.balance <= 0) {
         const done = (await ctx.db.query("devAgentCommissions").withIndex("by_sale", (q) => q.eq("saleId", s._id)).collect()).some((r) => r.reference === "fully paid" && r.status !== "reversed");
