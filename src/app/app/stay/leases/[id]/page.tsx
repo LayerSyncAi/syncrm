@@ -37,6 +37,7 @@ import {
   money,
   parseAmount,
 } from "@/lib/stay/format";
+import { RentInvoiceButton } from "@/components/stay/invoices/rent-invoice";
 
 type ModalKind = "terms" | "renew" | "notice" | "end" | "charge" | "increase" | "deposit" | "note" | null;
 
@@ -283,13 +284,17 @@ export default function LeaseDetailPage({ params }: { params: Promise<{ id: stri
                       {chargeKindLabel(c.kind)}, due {dateLabel(c.dueDate)}, {money(c.amount, cur)}
                       {c.status === "part_paid" ? `, ${money(c.outstanding, cur)} left` : ""}
                       {c.cancelReason ? `. Cancelled: ${c.cancelReason}` : ""}
+                      {c.status !== "cancelled" ? (c.emailedAt ? ". Invoice emailed" : ". Invoice not emailed yet") : ""}
                     </p>
                   </div>
-                  {lease.canEdit && c.status !== "cancelled" && c.status !== "paid" && (
-                    <Button size="sm" variant="ghost" onClick={() => setCancelTarget(c)}>
-                      Cancel
-                    </Button>
-                  )}
+                  <div className="flex items-center gap-1">
+                    <RentInvoiceButton chargeId={c._id} mode="staff" label={c.invoiceNumber ?? "Invoice"} />
+                    {lease.canEdit && c.status !== "cancelled" && c.status !== "paid" && (
+                      <Button size="sm" variant="ghost" onClick={() => setCancelTarget(c)}>
+                        Cancel
+                      </Button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>

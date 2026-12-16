@@ -127,6 +127,7 @@ import type * as stay_emails from "../stay/emails.js";
 import type * as stay_expenses from "../stay/expenses.js";
 import type * as stay_importer from "../stay/importer.js";
 import type * as stay_inspections from "../stay/inspections.js";
+import type * as stay_invoices from "../stay/invoices.js";
 import type * as stay_jobs from "../stay/jobs.js";
 import type * as stay_leases from "../stay/leases.js";
 import type * as stay_ledger from "../stay/ledger.js";
@@ -288,6 +289,7 @@ declare const fullApi: ApiFromModules<{
   "stay/expenses": typeof stay_expenses;
   "stay/importer": typeof stay_importer;
   "stay/inspections": typeof stay_inspections;
+  "stay/invoices": typeof stay_invoices;
   "stay/jobs": typeof stay_jobs;
   "stay/leases": typeof stay_leases;
   "stay/ledger": typeof stay_ledger;

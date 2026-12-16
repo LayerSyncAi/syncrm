@@ -26,6 +26,8 @@ export const update = mutation({
     reminderDays: v.array(v.number()),
     expiryAlertDays: v.array(v.number()),
     receiptPrefix: v.string(),
+    /** Rent invoice number prefix. Omitted keeps the current one. */
+    invoicePrefix: v.optional(v.string()),
     timezone: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -38,6 +40,11 @@ export const update = mutation({
     if (!expiryAlertDays.length) throw new ConvexError("Add at least one expiry alert");
     const prefix = args.receiptPrefix.trim();
     if (prefix.length > 12) throw new ConvexError("Receipt prefix is too long");
+    const invoicePrefix = args.invoicePrefix?.trim();
+    if (invoicePrefix !== undefined && invoicePrefix.length > 12) throw new ConvexError("Invoice prefix is too long");
+    if (invoicePrefix !== undefined && invoicePrefix === prefix) {
+      throw new ConvexError("Use a different prefix for invoices and receipts, so their numbers can't be mixed up");
+    }
     if (args.timezone) {
       try {
         // Throws a RangeError on an unknown zone.
@@ -52,6 +59,7 @@ export const update = mutation({
       reminderDays,
       expiryAlertDays,
       receiptPrefix: prefix,
+      ...(invoicePrefix !== undefined ? { invoicePrefix } : {}),
       timezone: args.timezone || undefined,
       updatedAt: Date.now(),
     });
@@ -60,7 +68,7 @@ export const update = mutation({
       description: "Updated SyncStay settings",
       targetType: "staySettings",
       targetId: row._id,
-      metadata: { invoiceLeadDays: lead, reminderDays, expiryAlertDays, receiptPrefix: prefix },
+      metadata: { invoiceLeadDays: lead, reminderDays, expiryAlertDays, receiptPrefix: prefix, invoicePrefix },
     });
   },
 });

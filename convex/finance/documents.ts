@@ -107,6 +107,54 @@ export function invoiceDocument(inv: {
   };
 }
 
+/** A SyncStay rent (or other lease charge) invoice, as emailed to the tenant. */
+export function rentInvoiceDocument(inv: {
+  agency: Agency;
+  number: string;
+  /** False for charges raised before invoice numbering (before the backfill). */
+  hasNumber?: boolean;
+  issuedOn: string;
+  dueDate: string;
+  period: string | null;
+  description: string;
+  currency: string;
+  amount: number;
+  paid: number;
+  outstanding: number;
+  status: string;
+  tenantName: string;
+  tenantEmail?: string | null;
+  propertyName: string;
+  propertyAddress?: string;
+  unitLabel: string;
+}): FinanceDocument {
+  const c = inv.currency;
+  return {
+    agency: inv.agency,
+    title: "Invoice",
+    number: inv.number,
+    date: dateLabel(inv.issuedOn),
+    party: { label: "Bill to", name: inv.tenantName, lines: inv.tenantEmail ? [inv.tenantEmail] : [] },
+    facts: [
+      ["Due date", dateLabel(inv.dueDate)],
+      ["Property", `${inv.propertyName}, ${inv.unitLabel}`],
+      ...(inv.propertyAddress ? ([["Address", inv.propertyAddress]] as Array<[string, string]>) : []),
+      ...(inv.period ? ([["Rent for", inv.period]] as Array<[string, string]>) : []),
+    ],
+    tables: [{ head: ["Description", "Amount"], body: [[inv.description, m(inv.amount, c)]], alignRight: [1] }],
+    totals: [
+      ["Total", m(inv.amount, c)],
+      ...(inv.paid > 0 ? ([["Paid", m(inv.paid, c)], ["Still to pay", m(inv.outstanding, c)]] as Array<[string, string]>) : []),
+    ],
+    notes:
+      inv.status === "paid" || inv.status === "cancelled"
+        ? []
+        : [`Please quote ${inv.hasNumber === false ? "your name and unit" : inv.number} as the reference when you pay.`],
+    stamp: inv.status === "cancelled" ? "CANCELLED" : inv.status === "paid" ? "PAID" : undefined,
+    fileName: `Invoice_${inv.number}_${inv.tenantName}`,
+  };
+}
+
 export function remittanceDocument(r: {
   agency: Agency;
   number: string;
@@ -231,5 +279,129 @@ export function standStatementDocument(d: {
     ],
     stamp: d.stand.status === "cancelled" ? "CANCELLED" : undefined,
     fileName: `Statement_Stand_${d.stand.standNumber}_${d.buyer.name}`,
+  };
+}
+
+/** An account name with its currency, once: "Trust account (USD)". */
+export function accountLabel(name: string, currency: string): string {
+  return new RegExp(`\\b${currency}\\b`).test(name) ? name : `${name} (${currency})`;
+}
+
+type StatementRow = {
+  date: string;
+  number: string;
+  description: string;
+  party: string;
+  forWhat: string;
+  moneyIn: number;
+  moneyOut: number;
+  balance: number;
+};
+
+/** One account for a period, laid out like a bank statement. */
+export function accountStatementDocument(s: {
+  agency: Agency;
+  account: { name: string; type: string; typeLabel: string; currency: string };
+  from: string;
+  to: string;
+  printedOn: string;
+  opening: number;
+  closing: number;
+  rows: StatementRow[];
+}): FinanceDocument {
+  const c = s.account.currency;
+  const moneyIn = s.rows.reduce((t, r) => t + r.moneyIn, 0);
+  const moneyOut = s.rows.reduce((t, r) => t + r.moneyOut, 0);
+  return {
+    agency: s.agency,
+    title: "Account statement",
+    number: `${dateLabel(s.from)} to ${dateLabel(s.to)}`,
+    date: `Printed ${dateLabel(s.printedOn)}`,
+    party: { label: "Account", name: accountLabel(s.account.name, c), lines: [`${s.account.typeLabel}, ${c}`] },
+    facts: [
+      ["Period", `${dateLabel(s.from)} to ${dateLabel(s.to)}`],
+      ["Opening balance", m(s.opening, c)],
+    ],
+    tables: [
+      {
+        head: ["Date", "Number", "Description", "Who", "For", "Money in", "Money out", "Balance"],
+        body: [
+          [dateLabel(s.from), "", "Opening balance", "", "", "", "", m(s.opening, c)],
+          ...s.rows.map((r) => [
+            dateLabel(r.date),
+            r.number,
+            r.description,
+            r.party,
+            r.forWhat,
+            r.moneyIn ? m(r.moneyIn, c) : "",
+            r.moneyOut ? m(r.moneyOut, c) : "",
+            m(r.balance, c),
+          ]),
+        ],
+        alignRight: [5, 6, 7],
+      },
+    ],
+    totals: [
+      ["Opening balance", m(s.opening, c)],
+      ["Money in", m(moneyIn, c)],
+      ["Money out", m(moneyOut, c)],
+      ["Closing balance", m(s.closing, c)],
+    ],
+    fileName: `Statement_${s.account.name}_${s.from}_to_${s.to}`,
+  };
+}
+
+/** Any other filtered view of Money in and out: a list with totals, no running balance. */
+export function transactionListDocument(s: {
+  agency: Agency;
+  title: string;
+  printedOn: string;
+  rows: Array<{
+    date: string;
+    number: string;
+    description: string;
+    party: string;
+    accounts: string;
+    currency: string;
+    moneyIn: number;
+    moneyOut: number;
+    /** False for transfers and opening balances, which the totals leave out (as on screen). */
+    inTotals?: boolean;
+  }>;
+}): FinanceDocument {
+  const totals = new Map<string, { in: number; out: number }>();
+  for (const r of s.rows) {
+    if (r.inTotals === false) continue;
+    const t = totals.get(r.currency) ?? { in: 0, out: 0 };
+    t.in += r.moneyIn;
+    t.out += r.moneyOut;
+    totals.set(r.currency, t);
+  }
+  return {
+    agency: s.agency,
+    title: "Transactions",
+    number: s.title,
+    date: `Printed ${dateLabel(s.printedOn)}`,
+    tables: [
+      {
+        head: ["Date", "Number", "Description", "Who", "Account", "Money in", "Money out"],
+        body: s.rows.map((r) => [
+          dateLabel(r.date),
+          r.number,
+          r.description,
+          r.party,
+          r.accounts,
+          r.moneyIn ? m(r.moneyIn, r.currency) : "",
+          r.moneyOut ? m(r.moneyOut, r.currency) : "",
+        ]),
+        alignRight: [5, 6],
+      },
+    ],
+    totals: [...totals.entries()].flatMap(([cur, t]) => [
+      [`Money in (${cur}), excluding transfers`, m(t.in, cur)],
+      [`Money out (${cur}), excluding transfers`, m(t.out, cur)],
+    ]) as Array<[string, string]>,
+    notes: [`${s.rows.length} item${s.rows.length === 1 ? "" : "s"}.`],
+    fileName: `Transactions_${s.title}`,
   };
 }

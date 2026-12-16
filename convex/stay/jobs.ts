@@ -10,7 +10,7 @@
  * with the size of the agency. Every step is safe to run twice.
  */
 import { v } from "convex/values";
-import { internalMutation, MutationCtx } from "../_generated/server";
+import { internalMutation, MutationCtx, QueryCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import { Doc, Id } from "../_generated/dataModel";
 import { orgModules } from "../lib/modules";
@@ -165,7 +165,7 @@ export const runLeases = internalMutation({
 });
 
 /** A renewal must not re-raise a period its predecessor already charged. */
-async function hasChargeForPeriod(ctx: MutationCtx, lease: Doc<"stayLeases">, period: string): Promise<boolean> {
+export async function hasChargeForPeriod(ctx: QueryCtx | MutationCtx, lease: Doc<"stayLeases">, period: string): Promise<boolean> {
   const ids = [lease._id, ...(lease.renewedFromLeaseId ? [lease.renewedFromLeaseId] : [])];
   for (const id of ids) {
     const existing = await ctx.db
@@ -228,6 +228,8 @@ export const runCharges = internalMutation({
               agency,
               to: lab.tenantEmail,
               tenantName: lab.tenantName,
+              invoiceNumber: c.invoiceNumber,
+              issued: dateLabel(todayIn(settings.timezone, c.createdAt)),
               period: c.period ? periodLabel(c.period, true) : c.description,
               dueDate: dateLabel(c.dueDate),
               amount: formatAmount(outstanding(c), c.currency),

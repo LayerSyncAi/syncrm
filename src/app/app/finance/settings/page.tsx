@@ -403,7 +403,9 @@ function Accounts({ accounts, canEdit }: { accounts: Account[]; canEdit: boolean
             {sorted.map((a) => (
               <TableRow key={a._id} className={a.isActive ? "" : "opacity-60"}>
                 <TableCell className="font-medium">
-                  {a.name}
+                  <Link href={`/app/finance/money?account=${a._id}`} className="hover:underline">
+                    {a.name}
+                  </Link>
                   {!a.isActive && (
                     <Badge variant="neutral" className="ml-2">
                       Off

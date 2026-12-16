@@ -7,8 +7,8 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query, MutationCtx } from "../_generated/server";
 import { Id } from "../_generated/dataModel";
-import { agencyOf, leaseLabels } from "../stay/shared";
-import { daysBetween, dateLabel, formatAmount, isValidDate, outstanding } from "../stay/ledger";
+import { agencyOf, getSettings as getStaySettings, leaseLabels } from "../stay/shared";
+import { daysBetween, dateLabel, formatAmount, invoiceLabel, isValidDate, outstanding, todayIn } from "../stay/ledger";
 import {
   NewLine,
   categoryByKey,
@@ -333,6 +333,7 @@ export const list = query({
         daysOverdue: i.status === "paid" || i.status === "cancelled" || i.dueDate >= today ? 0 : daysBetween(i.dueDate, today),
         description: i.lines.map((l) => l.description).join(", "),
       }));
+    const stay = await getStaySettings(ctx, access.orgId);
     const charges = await ctx.db
       .query("stayCharges")
       .withIndex("by_org", (q) => q.eq("orgId", access.orgId))
@@ -348,9 +349,11 @@ export const list = query({
       rows.push({
         _id: c._id as string,
         source: "stay",
-        number: c.period ? `Rent ${c.period}` : c.kind.replace("_", " "),
+        number: invoiceLabel(c),
         clientName: lab ? `${lab.tenantName} (${lab.propertyName}, ${lab.unitLabel})` : "Tenant",
-        date: c.dueDate,
+        // Issued the day the charge was raised (and the invoice emailed),
+        // which is invoice lead days before it falls due.
+        date: todayIn(stay.timezone, c.createdAt),
         dueDate: c.dueDate,
         currency: c.currency,
         total: c.amount,

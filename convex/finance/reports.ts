@@ -23,7 +23,7 @@ import {
   userLabel,
 } from "./core";
 import { CLIENT_LEDGERS, FinCurrency, LEDGER_LABELS, round2 } from "./lib";
-import { nameMaps } from "../stay/shared";
+import { agencyOf, nameMaps } from "../stay/shared";
 
 const INCOME_KEYS = ["management_fee", "sales_commission", "stand_commission", "lease_admin_fee"];
 
@@ -239,23 +239,52 @@ export const cashBook = query({
       .withIndex("by_account_date", (q) => q.eq("accountId", a._id).gte("date", args.from).lte("date", args.to))
       .collect();
     const txs = await txMap(ctx, lines.map((l) => l.txId));
+    const cats = new Map((await listCategories(ctx, access.orgId)).map((c) => [c._id as string, c.name]));
+    const accNames = new Map((await listAccounts(ctx, access.orgId)).map((x) => [x._id as string, x.name]));
+    // What each transaction was for: whose money (ledgers and categories), or
+    // for a transfer, the other account.
+    const forCache = new Map<string, string>();
+    const forOf = async (txId: Id<"finTransactions">) => {
+      const hit = forCache.get(txId);
+      if (hit !== undefined) return hit;
+      const all = await ctx.db
+        .query("finLines")
+        .withIndex("by_tx", (q) => q.eq("txId", txId))
+        .collect();
+      const parts = all
+        .filter((x) => x.ledger)
+        .map((x) => (x.categoryId ? cats.get(x.categoryId) : LEDGER_LABELS[x.ledger!]) ?? "");
+      const others = all.filter((x) => x.accountId && x.accountId !== a._id).map((x) => accNames.get(x.accountId!) ?? "");
+      const label = [...new Set([...parts, ...others.map((n) => (n ? `Transfer: ${n}` : ""))].filter(Boolean))].join(", ");
+      forCache.set(txId, label);
+      return label;
+    };
     let running = opening;
-    const rows = lines
+    const sorted = lines
       .map((l) => ({ l, t: txs.get(l.txId) }))
-      .sort((x, y) => (x.l.date < y.l.date ? -1 : x.l.date > y.l.date ? 1 : (x.t?.createdAt ?? 0) - (y.t?.createdAt ?? 0)))
-      .map(({ l, t }) => {
-        running = round2(running + l.amount);
-        return {
-          date: l.date,
-          number: t?.number ?? "",
-          description: t?.description ?? "",
-          party: t?.counterparty ?? t?.supplier ?? "",
-          moneyIn: l.amount > 0 ? l.amount : 0,
-          moneyOut: l.amount < 0 ? -l.amount : 0,
-          balance: running,
-        };
+      .sort((x, y) => (x.l.date < y.l.date ? -1 : x.l.date > y.l.date ? 1 : (x.t?.createdAt ?? 0) - (y.t?.createdAt ?? 0)));
+    const rows = [];
+    for (const { l, t } of sorted) {
+      running = round2(running + l.amount);
+      rows.push({
+        date: l.date,
+        number: t?.number ?? "",
+        kind: t?.kind ?? "payment",
+        description: t?.description ?? "",
+        party: t?.counterparty ?? t?.supplier ?? "",
+        forWhat: await forOf(l.txId),
+        moneyIn: l.amount > 0 ? l.amount : 0,
+        moneyOut: l.amount < 0 ? -l.amount : 0,
+        balance: running,
       });
-    return { account: { name: a.name, type: a.type, currency: a.currency }, opening, closing: running, rows };
+    }
+    return {
+      agency: { ...agencyOf(access.org), vatNumber: access.org.vatNumber ?? "" },
+      account: { name: a.name, type: a.type, currency: a.currency },
+      opening,
+      closing: running,
+      rows,
+    };
   },
 });
 

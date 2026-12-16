@@ -126,7 +126,8 @@ export async function renderFinancePdf(d: FinanceDocument, logoUrl?: string | nu
       startY: y,
       head: [t.head],
       body: t.body,
-      styles: { fontSize: 8.5 },
+      // Wide tables (statements) need smaller type to fit A4.
+      styles: { fontSize: t.head.length >= 7 ? 7 : 8.5 },
       headStyles: { fillColor: GREEN },
       columnStyles: Object.fromEntries((t.alignRight ?? []).map((i) => [i, { halign: "right" as const }])),
       // Headings sit over their figures.

@@ -15,6 +15,7 @@ export const DEFAULT_INVOICE_LEAD_DAYS = 7;
 export const DEFAULT_REMINDER_DAYS = [3, 7, 14];
 export const DEFAULT_EXPIRY_ALERT_DAYS = [60, 30];
 export const DEFAULT_RECEIPT_PREFIX = "RC-";
+export const DEFAULT_INVOICE_PREFIX = "RI-";
 
 // ── Numbers ──────────────────────────────────────────────────────────
 
@@ -185,6 +186,38 @@ export function rentChargesDue(
     out.push({ period, dueDate, amount: rentForDueDate(lease, dueDate) });
   }
   return out;
+}
+
+/**
+ * Rent that falls due in the next `horizonDays` days and is not raised yet
+ * (the caller drops periods that already have a charge), with the day the
+ * daily job would raise and email it (`invoiceLeadDays` before it is due).
+ * Used for the Upcoming invoices view and its "send now".
+ */
+export function upcomingRentCharges(
+  lease: LeaseTerms,
+  today: string,
+  horizonDays: number,
+  leadDays: number,
+  enteredOn?: string
+): Array<{ period: string; dueDate: string; amount: number; raiseOn: string }> {
+  const lastDay = lease.moveOutDate && lease.moveOutDate < lease.endDate ? lease.moveOutDate : lease.endDate;
+  const out: Array<{ period: string; dueDate: string; amount: number; raiseOn: string }> = [];
+  for (let i = 0; i <= Math.ceil(horizonDays / 28) + 1; i++) {
+    const period = addMonths(periodOf(today), i);
+    const dueDate = dueDateFor(period, lease.dueDay);
+    if (dueDate < today || daysBetween(today, dueDate) > horizonDays) continue;
+    if (dueDate < lease.startDate || dueDate > lastDay) continue;
+    if (enteredOn && dueDate < enteredOn) continue;
+    const raiseOn = addDays(dueDate, -leadDays);
+    out.push({ period, dueDate, amount: rentForDueDate(lease, dueDate), raiseOn: raiseOn < today ? today : raiseOn });
+  }
+  return out;
+}
+
+/** What an invoice is called: its number, or how older un-numbered charges showed. */
+export function invoiceLabel(c: { invoiceNumber?: string; period?: string; kind: string }): string {
+  return c.invoiceNumber ?? (c.period ? `Rent ${c.period}` : c.kind.replace("_", " "));
 }
 
 // ── Allocation ───────────────────────────────────────────────────────

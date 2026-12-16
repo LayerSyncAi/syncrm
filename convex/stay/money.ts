@@ -11,7 +11,7 @@ import { ConvexError } from "convex/values";
 import { MutationCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
 import { allocateOldestFirst, chargeStatus, outstanding, round2, unwindCredit } from "./ledger";
-import { chargesForLeases, leaseChain } from "./shared";
+import { allocateInvoiceNumber, chargesForLeases, leaseChain } from "./shared";
 
 type ChargeKind = Doc<"stayCharges">["kind"];
 
@@ -33,8 +33,11 @@ export async function insertCharge(
   const now = Date.now();
   const credit = round2(lease.creditBalance ?? 0);
   const fromCredit = round2(Math.min(credit, amount));
+  // Every charge is billed on an invoice, so each gets its own number.
+  const invoiceNumber = await allocateInvoiceNumber(ctx, lease.orgId);
   const id = await ctx.db.insert("stayCharges", {
     orgId: lease.orgId,
+    invoiceNumber,
     leaseId: lease._id,
     tenantContactId: lease.tenantContactId,
     stayPropertyId: lease.stayPropertyId,

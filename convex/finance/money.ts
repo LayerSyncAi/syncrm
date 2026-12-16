@@ -348,7 +348,13 @@ export const list = query({
       const lines = await linesOf(ctx, t._id);
       if (args.accountId && !lines.some((l) => l.accountId === args.accountId)) continue;
       const accountLines = lines.filter((l) => l.accountId);
-      const moved = round2(accountLines.reduce((s, l) => s + l.amount, 0));
+      // A commission moved inside the cash float changes only whose money it
+      // is: no account moves, so it would show as a row of zero.
+      if (t.feeOfTxId && !accountLines.some((l) => l.amount !== 0)) continue;
+      // With one account picked, show what moved on that account, so a
+      // transfer counts as money in or out of it.
+      const shownLines = args.accountId ? accountLines.filter((l) => l.accountId === args.accountId) : accountLines;
+      const moved = round2(shownLines.reduce((s, l) => s + l.amount, 0));
       const currency = lines[0]?.currency ?? "USD";
       const row = {
         _id: t._id,

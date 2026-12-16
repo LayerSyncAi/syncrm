@@ -12,6 +12,7 @@ import { formatMoney } from "@/lib/currency";
 import { formatDay } from "@/lib/stay-ops/labels";
 import { downloadReceiptPdf } from "@/lib/stay/pdf";
 import { toast } from "sonner";
+import { RentInvoiceButton } from "@/components/stay/invoices/rent-invoice";
 
 function ReceiptDownload({ paymentId, logoUrl }: { paymentId: Id<"stayPayments">; logoUrl: string | null }) {
   const convex = useConvex();
@@ -45,6 +46,7 @@ function Inner() {
   const leases = useQuery(api.portal.tenant.home);
   const [leaseId, setLeaseId] = useSelectedLease(leases);
   const st = useQuery(api.portal.tenant.statement, leaseId ? { leaseId: leaseId as Id<"stayLeases"> } : "skip");
+  const invoices = useQuery(api.portal.tenant.invoices, leaseId ? { leaseId: leaseId as Id<"stayLeases"> } : "skip");
   const portal = useQuery(api.portal.context.get);
 
   if (leases === undefined) return <PortalLoading />;
@@ -105,6 +107,33 @@ function Inner() {
                   </ul>
                   <p className="mt-2 text-xs text-text-muted">CR means the account is in credit.</p>
                 </>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader><h2 className="font-medium text-text">Invoices</h2></CardHeader>
+            <CardContent>
+              {!invoices || invoices.length === 0 ? (
+                <p className="text-sm text-text-muted">No invoices yet.</p>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {invoices.map((inv) => (
+                    <li key={inv._id} className="flex items-center justify-between gap-3 py-3 text-sm">
+                      <div className="min-w-0">
+                        <p className="font-medium text-text">{inv.number}</p>
+                        <p className="text-xs text-text-muted">
+                          {inv.description}. Due {formatDay(inv.dueDate)}
+                          {inv.status === "paid" ? ". Paid" : inv.status === "part_paid" ? ". Part paid" : ""}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <p className="text-text">{formatMoney(inv.amount, inv.currency)}</p>
+                        <RentInvoiceButton chargeId={inv._id} mode="portal" label="View" />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
               )}
             </CardContent>
           </Card>

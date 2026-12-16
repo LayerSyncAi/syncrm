@@ -147,28 +147,43 @@ export function invoiceEmail(a: {
   agency: Agency;
   to: string;
   tenantName: string;
+  /** Invoice number; older charges raised before numbering have none. */
+  invoiceNumber?: string;
+  /** Day the invoice was raised, already formatted. */
+  issued?: string;
   period: string;
   dueDate: string;
   amount: string;
   property: string;
   balance: string;
   chargeId: string;
+  /** Already paid (from credit, or resent after payment): say so, ask for nothing. */
+  paidInFull?: boolean;
 }): StayEmail {
-  const subject = `Rent for ${a.period} due ${a.dueDate}`;
+  const subject = a.invoiceNumber
+    ? `Invoice ${a.invoiceNumber}: rent for ${a.period} due ${a.dueDate}`
+    : `Rent for ${a.period} due ${a.dueDate}`;
   const items: Array<[string, string]> = [
+    ...(a.invoiceNumber ? ([["Invoice number", a.invoiceNumber]] as Array<[string, string]>) : []),
+    ...(a.issued ? ([["Issued", a.issued]] as Array<[string, string]>) : []),
     ["Rent for", a.period],
     ["Amount", a.amount],
+    ...(a.paidInFull ? ([["Status", "Paid in full"]] as Array<[string, string]>) : []),
     ["Due date", a.dueDate],
     ["Property", a.property],
     ["Total balance", a.balance],
   ];
+  const quote = a.invoiceNumber ? `the invoice number ${escapeHtml(a.invoiceNumber)}` : "your name and unit";
+  const closing = a.paidInFull
+    ? "This invoice is already paid in full, so there is nothing to pay. Thank you."
+    : `Please pay by the due date and quote ${a.invoiceNumber ? `the invoice number ${a.invoiceNumber}` : "your name and unit"} as the reference.`;
   const html = shell(
     a.agency,
-    `${a.amount} due on ${a.dueDate}.`,
+    a.paidInFull ? `${a.amount}, paid in full.` : `${a.amount} due on ${a.dueDate}.`,
     p(`Dear ${escapeHtml(a.tenantName)},`) + p(`This is your rent invoice.`) + rows(items) +
-      p(`Please pay by the due date and quote your name and unit as the reference.`)
+      p(a.paidInFull ? escapeHtml(closing) : `Please pay by the due date and quote ${quote} as the reference.`)
   );
-  const text = `Dear ${a.tenantName},\n\nThis is your rent invoice.\n\n${items.map(([k, v2]) => `${k}: ${v2}`).join("\n")}\n\n${a.agency.name}`;
+  const text = `Dear ${a.tenantName},\n\nThis is your rent invoice.\n\n${items.map(([k, v2]) => `${k}: ${v2}`).join("\n")}\n\n${closing}\n\n${a.agency.name}`;
   return { to: a.to, subject, html, text, kind: "stay_rent_invoice", relatedType: "stayCharge", relatedId: a.chargeId };
 }
 
