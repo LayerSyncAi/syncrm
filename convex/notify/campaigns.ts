@@ -281,11 +281,14 @@ export const list = query({
         .withIndex("by_campaign", (q) => q.eq("campaignId", c._id))
         .collect();
       const count = (s: string) => msgs.filter((m) => m.status === s).length;
-      out.push({ ...c, by: userLabel(names.user(c.createdByUserId)), sent: count("sent"), logged: count("logged"), queued: count("queued"), failed: count("failed"), sms: msgs.filter((m) => m.channel === "sms").length });
+      out.push({ ...c, by: userLabel(names.user(c.createdByUserId)), sent: count("sent"), logged: count("logged"), queued: count("queued"), failed: count("failed") + count("bounced") + count("complained"), sms: msgs.filter((m) => m.channel === "sms").length });
     }
     return out;
   },
 });
+
+/** Failed to send, or sent and then bounced or marked as spam (Resend's webhook). */
+const DID_NOT_ARRIVE = new Set(["failed", "bounced", "complained"]);
 
 /**
  * The correspondence log: SyncNotify messages and the emails modules send
@@ -352,7 +355,7 @@ export const log = query({
     }
     return rows
       .filter((r) => !args.channel || r.channel === args.channel)
-      .filter((r) => !args.status || (args.status === "ok" ? r.status === "sent" || r.status === "logged" : r.status === args.status))
+      .filter((r) => !args.status || (args.status === "ok" ? r.status === "sent" || r.status === "logged" : args.status === "failed" ? DID_NOT_ARRIVE.has(r.status) : r.status === args.status))
       .sort((a, b) => b.at - a.at)
       .slice(0, limit);
   },

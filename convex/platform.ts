@@ -438,6 +438,8 @@ function fetchOrgRows(
       return ctx.db.query(table).withIndex("by_org_created", (q) => q.eq("orgId", orgId)).take(n);
     case "brochures":
       return ctx.db.query(table).withIndex("by_org_owner", (q) => q.eq("orgId", orgId)).take(n);
+    case "devSaleRequests":
+      return ctx.db.query(table).withIndex("by_org_status", (q) => q.eq("orgId", orgId)).take(n);
     case "copilotChats":
     case "pushSubscriptions":
     case "users":

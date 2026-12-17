@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import { auth } from "./auth";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { parseEmailEvent, verifyWebhook } from "./lib/resendWebhook";
 
 const http = httpRouter();
 
@@ -71,6 +72,46 @@ http.route({
       return json(status, { ok: false, error: message });
     }
     return json(200, { ok: true });
+  }),
+});
+
+/*
+ * Resend's delivery webhook: bounces, spam complaints and failed sends, so
+ * the email logs stop showing them as sent. Set up in the Resend dashboard
+ * (Webhooks -> Add endpoint) with this URL on the deployment's .convex.site
+ * host and the email.bounced, email.complained, email.failed (and, where
+ * offered, email.suppressed) events; its signing secret goes in the
+ * RESEND_WEBHOOK_SECRET environment variable. Without the secret every call
+ * is refused, so nothing unsigned is ever trusted.
+ */
+http.route({
+  path: "/resend-webhook",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const secret = process.env.RESEND_WEBHOOK_SECRET;
+    if (!secret) return new Response("Webhook secret not set", { status: 503 });
+    const body = await request.text();
+    if (body.length > 256_000) return new Response("Too large", { status: 413 });
+    const problem = await verifyWebhook(
+      secret,
+      {
+        id: request.headers.get("svix-id"),
+        timestamp: request.headers.get("svix-timestamp"),
+        signature: request.headers.get("svix-signature"),
+      },
+      body
+    );
+    if (problem) return new Response(problem, { status: 401 });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      return new Response("Send JSON", { status: 400 });
+    }
+    const event = parseEmailEvent(parsed);
+    // Other events (sent, delivered, opened) need nothing from us.
+    if (event) await ctx.runMutation(internal.logs.applyEmailEvent, event);
+    return new Response(null, { status: 204 });
   }),
 });
 

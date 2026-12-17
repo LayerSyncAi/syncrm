@@ -19,9 +19,11 @@ const STATUS_VARIANT: Record<string, "success" | "info" | "warning" | "danger" |
   logged: "info",
   queued: "warning",
   failed: "danger",
+  bounced: "danger",
+  complained: "danger",
 };
 
-const STATUS_LABEL: Record<string, string> = { sent: "Sent", logged: "Logged", queued: "Queued", failed: "Failed" };
+const STATUS_LABEL: Record<string, string> = { sent: "Sent", logged: "Logged", queued: "Queued", failed: "Failed", bounced: "Bounced", complained: "Marked as spam" };
 
 const SOURCE_LABEL: Record<string, string> = {
   notify: "SyncNotify",
@@ -68,7 +70,7 @@ export function LogTab({
             <option value="">All</option>
             <option value="ok">Sent or logged</option>
             <option value="queued">Queued</option>
-            <option value="failed">Failed</option>
+            <option value="failed">Failed or bounced</option>
           </Select>
         </div>
         {campaign && (
@@ -79,7 +81,7 @@ export function LogTab({
         )}
       </div>
       <p className="text-xs text-text-muted">
-        Logged means no email or SMS provider is set up, so the message was only written to the server log and did not reach the person.
+        Logged means no email or SMS provider is set up, so the message was only written to the server log and did not reach the person. Bounced means the email was sent but the person&apos;s mail server turned it away, so check the address.
       </p>
 
       {rows === undefined ? (
@@ -115,7 +117,7 @@ export function LogTab({
                     <Badge variant={STATUS_VARIANT[r.status] ?? "neutral"} className="px-2">
                       {STATUS_LABEL[r.status] ?? r.status}
                     </Badge>
-                    {r.status === "failed" && r.error && <p className="mt-1 max-w-[220px] text-xs text-danger">{r.error}</p>}
+                    {r.status !== "sent" && r.status !== "logged" && r.status !== "queued" && r.error && <p className="mt-1 max-w-[220px] text-xs text-danger">{r.error}</p>}
                   </TableCell>
                 </TableRow>
               ))}

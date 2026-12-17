@@ -8,6 +8,7 @@ import {
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireAdmin } from "./helpers";
 import { Doc, Id } from "./_generated/dataModel";
+import { nextEmailStatus } from "./lib/resendWebhook";
 
 // =====================
 // Internal write helpers
@@ -87,6 +88,42 @@ export const recordEmailInternal = internalMutation({
       ...args,
       createdAt: Date.now(),
     });
+  },
+});
+
+/**
+ * A delivery event from Resend's webhook (convex/http.ts): mark the email
+ * bounced, complained about or failed, and the SyncNotify message it was
+ * for. Events for emails we have no log of are ignored. Repeats are safe.
+ */
+export const applyEmailEvent = internalMutation({
+  args: {
+    messageId: v.string(),
+    kind: v.union(v.literal("bounced"), v.literal("complained"), v.literal("failed")),
+    reason: v.string(),
+    bounceType: v.optional(v.string()),
+    at: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("emailLogs")
+      .withIndex("by_message", (q) => q.eq("messageId", args.messageId))
+      .take(10);
+    for (const row of rows) {
+      const status = nextEmailStatus(row.status, args.kind);
+      if (status === row.status) continue;
+      await ctx.db.patch(row._id, { status, error: args.reason, bounceType: args.bounceType, eventAt: args.at });
+      // SyncNotify keeps its own row per message.
+      if (row.relatedType === "notifyMessage" && row.relatedId) {
+        const msgId = ctx.db.normalizeId("notifyMessages", row.relatedId);
+        const msg = msgId ? await ctx.db.get(msgId) : null;
+        if (msg) {
+          const next = nextEmailStatus(msg.status, args.kind);
+          if (next !== msg.status) await ctx.db.patch(msg._id, { status: next, error: args.reason });
+        }
+      }
+    }
+    return { matched: rows.length };
   },
 });
 
@@ -202,7 +239,9 @@ export const adminListEmailLogs = query({
       v.union(
         v.literal("sent"),
         v.literal("failed"),
-        v.literal("dev_logged")
+        v.literal("dev_logged"),
+        v.literal("bounced"),
+        v.literal("complained")
       )
     ),
     search: v.optional(v.string()),
@@ -257,8 +296,9 @@ export const adminLogsSummary = query({
       emailCount: recentEmails.length,
       audits24h: recentAudits.filter((r) => r.createdAt >= dayAgo).length,
       emails24h: recentEmails.filter((r) => r.createdAt >= dayAgo).length,
+      // Failed to send, or sent and then bounced or marked as spam.
       failedEmails24h: recentEmails.filter(
-        (r) => r.createdAt >= dayAgo && r.status === "failed"
+        (r) => r.createdAt >= dayAgo && (r.status === "failed" || r.status === "bounced" || r.status === "complained")
       ).length,
     };
   },

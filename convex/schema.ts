@@ -640,13 +640,21 @@ export default defineSchema({
     // Logical email kind, e.g. "password_reset", "activity_pre_reminder",
     // "activity_overdue_reminder", "daily_digest", "other".
     kind: v.string(),
+    // bounced / complained come later, from Resend's delivery webhook
+    // (convex/http.ts): the email left us but did not reach the person.
     status: v.union(
       v.literal("sent"),
       v.literal("failed"),
-      v.literal("dev_logged")
+      v.literal("dev_logged"),
+      v.literal("bounced"),
+      v.literal("complained")
     ),
     messageId: v.optional(v.string()),
     error: v.optional(v.string()),
+    // From the delivery webhook: Resend's bounce type ("Permanent",
+    // "Transient", "Suppressed") and when the bounce or complaint happened.
+    bounceType: v.optional(v.string()),
+    eventAt: v.optional(v.number()),
     // Optional triggering user (e.g. the recipient or the admin who caused the send).
     triggeredByUserId: v.optional(v.id("users")),
     triggeredByLabel: v.optional(v.string()),
@@ -660,7 +668,8 @@ export default defineSchema({
     .index("by_to", ["to"])
     .index("by_kind", ["kind"])
     .index("by_status", ["status"])
-    .index("by_related", ["relatedType", "relatedId"]),
+    .index("by_related", ["relatedType", "relatedId"])
+    .index("by_message", ["messageId"]),
   contacts: defineTable({
     name: v.string(),
     // SyncFinance: this landlord's default management commission %, applied

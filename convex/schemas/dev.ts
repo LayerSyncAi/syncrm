@@ -145,6 +145,44 @@ export const devTables = {
     .index("by_contact", ["contactId"])
     .index("by_org", ["orgId"]),
 
+  // An agent asking to sell on other numbers than the plan's (1.2): edited
+  // rows, another price, other dates or term. The stand is held for the
+  // buyer meanwhile; a director, accounts or sales manager approves (the
+  // sale is made as asked) or declines (the hold stays, on the plan's terms).
+  devSaleRequests: defineTable({
+    orgId: v.id("organizations"),
+    developmentId: v.id("finDevelopments"),
+    standId: v.id("devStands"),
+    requestedByUserId: v.id("users"),
+    buyerContactId: v.optional(v.id("contacts")),
+    buyerName: v.string(),
+    buyerEmail: v.optional(v.string()),
+    buyerPhone: v.optional(v.string()),
+    leadId: v.optional(v.id("leads")),
+    // The sale as asked, in the shape inventory.sell takes.
+    price: v.optional(v.number()),
+    planId: v.optional(v.id("devPlans")),
+    planOptions: v.optional(v.object({ start: v.string(), firstDue: v.string(), months: v.optional(v.number()), payInFull: v.optional(v.boolean()) })),
+    plan: v.optional(v.object({ deposit: v.number(), depositDue: v.string(), count: v.number(), firstDue: v.string() })),
+    schedule: v.optional(v.array(v.object({ dueDate: v.string(), amount: v.number(), label: v.string(), kind: v.optional(v.union(v.literal("plan"), v.literal("fee"))), interest: v.optional(v.number()) }))),
+    // What differs from the plan, in words, and the price on each side.
+    changes: v.array(v.string()),
+    standardPrice: v.number(),
+    requestedPrice: v.number(),
+    currency: finCurrency,
+    // Why the agent asks (optional).
+    note: v.optional(v.string()),
+    status: v.union(v.literal("pending"), v.literal("approved"), v.literal("declined"), v.literal("withdrawn"), v.literal("closed")),
+    decidedByUserId: v.optional(v.id("users")),
+    decidedAt: v.optional(v.number()),
+    decisionNote: v.optional(v.string()),
+    saleId: v.optional(v.id("finStands")),
+    createdAt: v.number(),
+  })
+    .index("by_org_status", ["orgId", "status"])
+    .index("by_stand", ["standId"])
+    .index("by_requester", ["requestedByUserId"]),
+
   // An agent's share of the agency's commission on a stand sale (3.5), one
   // row each time the agency earns commission: on each payment, or once
   // when the stand is fully paid, as the development says.
@@ -166,11 +204,19 @@ export const devTables = {
     commissionConfigId: v.optional(v.id("commissionConfigs")),
     status: v.union(v.literal("pending"), v.literal("paid"), v.literal("reversed")),
     paidAt: v.optional(v.number()),
+    // With SyncFinance: the payment that paid it out. Reversing that payment
+    // in Finance puts the commission back to be paid.
+    payoutTxId: v.optional(v.id("finTransactions")),
+    // A take-back: the receipt behind a commission already paid out was
+    // reversed, so this row (a negative amount) comes off the agent's next
+    // payout. Points at the row it takes back.
+    takesBackId: v.optional(v.id("devAgentCommissions")),
     createdAt: v.number(),
   })
     .index("by_sale", ["saleId"])
     .index("by_agent", ["agentUserId"])
-    .index("by_org", ["orgId"]),
+    .index("by_org", ["orgId"])
+    .index("by_payout_tx", ["payoutTxId"]),
 
   // One stand-list upload (4.2), so it can be undone as a whole.
   devStandImports: defineTable({

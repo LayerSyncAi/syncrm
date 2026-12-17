@@ -11,6 +11,7 @@ import * as sales from "../../convex/dev/sales";
 import * as plans from "../../convex/dev/plans";
 import * as crm from "../../convex/dev/crm";
 import * as imports from "../../convex/dev/imports";
+import * as money from "../../convex/finance/money";
 import { checkStandRows, standRowsFromSheet } from "../../convex/dev/lib";
 import * as XLSX from "xlsx";
 
@@ -523,5 +524,188 @@ describe("Stand list upload", () => {
     await t.db.patch(old, { _creationTime: Date.now() - 60 * 60_000 });
     await expect(t.mutation(imports.attachPlanFile, { developmentId: dev, storageId: old, fileName: "Old.pdf" })).rejects.toThrow(/Upload the plan again/);
     expect(((await t.db.get(dev))!.planFiles ?? []).length).toBe(1);
+  });
+});
+
+describe("Agent commission and SyncFinance", () => {
+  async function soldAndPaid() {
+    t.as(director);
+    const saleId = await t.mutation<Id>(inventory.sell, {
+      standId: (await stand("1"))._id,
+      buyerName: "Tendai Moyo",
+      agentUserId: agentA,
+      planId: plan,
+      planOptions: { start: today(), firstDue: addDays(today(), 30) },
+    });
+    const r1 = await t.mutation<{ number: string; txId?: Id }>(sales.receivePayment, { standId: saleId, date: today(), amount: 5_600, method: "cash", emailStatement: false });
+    return { saleId, r1 };
+  }
+
+  it("without SyncFinance, a reversed receipt takes paid commission back from the next payout", async () => {
+    await setup();
+    const { saleId, r1 } = await soldAndPaid();
+    const [row] = t.db.all("devAgentCommissions");
+    await t.mutation(crm.markAgentCommissionsPaid, { ids: [row._id] });
+    expect(t.db.all("finTransactions")).toHaveLength(0);
+
+    const pay1 = await one("devPayments", (p) => p.number === r1.number);
+    await t.mutation(sales.reverseDevPayment, { paymentId: pay1._id, reason: "Bounced" });
+    let rows = t.db.all("devAgentCommissions");
+    const back = rows.find((r) => r.takesBackId === row._id)!;
+    expect(back.amount).toBe(-165);
+    expect(back.status).toBe("pending");
+    expect(rows.find((r) => r._id === row._id)!.status).toBe("paid");
+    // Reversing again does not take it back twice.
+    await t.db.patch(pay1._id, { reversedAt: undefined });
+    await t.mutation(sales.reverseDevPayment, { paymentId: pay1._id, reason: "Again" });
+    expect(t.db.all("devAgentCommissions").filter((r) => r.takesBackId)).toHaveLength(1);
+
+    // A take-back on its own cannot be paid out.
+    await expect(t.mutation(crm.markAgentCommissionsPaid, { ids: [back._id] })).rejects.toThrow(/taken back/);
+    // The next commission pays net of it.
+    await t.mutation(sales.receivePayment, { standId: saleId, date: today(), amount: 6_000, method: "cash", emailStatement: false });
+    rows = t.db.all("devAgentCommissions").filter((r) => r.status === "pending");
+    expect(rows).toHaveLength(2);
+    const res = await t.mutation<{ paid: number }>(crm.markAgentCommissionsPaid, { ids: rows.map((r) => r._id) });
+    expect(res.paid).toBe(2);
+
+    // Cancelling the sale leaves paid commission and take-backs alone.
+    await t.mutation(sales.cancelStand, { standId: saleId, reason: "Pulled out" });
+    expect(t.db.all("devAgentCommissions").filter((r) => r.status === "reversed")).toHaveLength(0);
+  });
+
+  it("with SyncFinance, paying records one Finance payment per agent, and reversing it owes the commission again", async () => {
+    await setup(["crm", "dev", "finance"]);
+    await soldAndPaid();
+    t.as(director);
+    await t.mutation(sales.receivePayment, { standId: t.db.all("finStands")[0]._id, date: today(), amount: 1_000, method: "cash", emailStatement: false });
+    const rows = t.db.all("devAgentCommissions");
+    expect(rows).toHaveLength(2);
+    const total = rows.reduce((a, r) => a + r.amount, 0);
+
+    const res = await t.mutation<{ paid: number; payments: string[] }>(crm.markAgentCommissionsPaid, { ids: rows.map((r) => r._id), method: "bank_transfer", reference: "EFT 42" });
+    expect(res.payments).toHaveLength(1);
+    const payout = t.db.all("finTransactions").find((x) => x.kind === "payment")!;
+    expect(payout.agentUserId).toBe(agentA);
+    expect(payout.reference).toBe("EFT 42");
+    const lines = t.db.all("finLines").filter((l) => l.txId === payout._id);
+    expect(lines.find((l) => l.accountId)!.amount).toBeCloseTo(-total, 2);
+    expect(lines.find((l) => l.ledger === "agency")!.amount).toBeCloseTo(-total, 2);
+    expect(t.db.all("devAgentCommissions").every((r) => r.status === "paid" && r.payoutTxId === payout._id)).toBe(true);
+
+    // The payment reversed in Finance: the commission is owed again.
+    await t.mutation(money.reverse, { txId: payout._id, reason: "Paid the wrong agent" });
+    expect(t.db.all("devAgentCommissions").every((r) => r.status === "pending" && !r.payoutTxId)).toBe(true);
+  });
+
+  it("with SyncFinance, a receipt reversed in Finance takes back commission already paid", async () => {
+    await setup(["crm", "dev", "finance"]);
+    const { r1 } = await soldAndPaid();
+    const [row] = t.db.all("devAgentCommissions");
+    await t.mutation(crm.markAgentCommissionsPaid, { ids: [row._id] });
+    const receipt = t.db.all("finTransactions").find((x) => x.kind === "receipt" && x.number === r1.number)!;
+    await t.mutation(money.reverse, { txId: receipt._id, reason: "Cheque bounced" });
+    const back = t.db.all("devAgentCommissions").find((r) => r.takesBackId === row._id)!;
+    expect(back.amount).toBe(-row.amount);
+    expect(back.status).toBe("pending");
+  });
+
+  it("with SyncFinance, a sales manager cannot pay agents", async () => {
+    await setup(["crm", "dev", "finance"]);
+    await soldAndPaid();
+    const manager = await t.db.insert("users", { name: "Sam", email: "sam@test.co", role: "agent", estateRoles: ["sales_manager"], isActive: true, orgId: org, createdAt: 1, updatedAt: 1 });
+    t.as(manager);
+    const [row] = t.db.all("devAgentCommissions");
+    await expect(t.mutation(crm.markAgentCommissionsPaid, { ids: [row._id] })).rejects.toThrow(/director or accounts/);
+  });
+});
+
+describe("Approval when an agent changes the plan's numbers (1.2)", () => {
+  beforeEach(() => setup());
+
+  const rows = () => [
+    { dueDate: today(), amount: 2_000, label: "Deposit", kind: "plan" },
+    { dueDate: addDays(today(), 30), amount: 10_000, label: "Instalment 1", kind: "plan" },
+    { dueDate: addDays(today(), 60), amount: 10_000, label: "Instalment 2", kind: "plan" },
+  ];
+
+  it("holds the stand, tells the managers, and approving sells it as asked for the agent", async () => {
+    const s = await stand("1");
+    t.as(agentA);
+    const requestId = await t.mutation<Id>(inventory.requestSaleApproval, { standId: s._id, buyerName: "Tendai Moyo", planId: plan, schedule: rows(), note: "Buyer gets a bonus in March" });
+    const req = (await t.db.get(requestId))!;
+    expect(req.status).toBe("pending");
+    expect(req.changes.join(" ")).toMatch(/typed by hand/);
+    expect(req.requestedPrice).toBe(22_000);
+    expect(req.standardPrice).toBe(22_000);
+    const held = await stand("1");
+    expect(held.status).toBe("reserved");
+    expect(held.reservedFor.agentUserId).toBe(agentA);
+    expect(t.db.all("finStands")).toHaveLength(0);
+    expect(alerts(director, "dev_sale_approval")).toHaveLength(1);
+    expect(alerts(agentB, "dev_sale_approval")).toHaveLength(0);
+
+    // The agent cannot approve their own, and cannot ask twice.
+    await expect(t.mutation(inventory.approveSaleRequest, { requestId })).rejects.toThrow(/cannot change sales/);
+    await expect(t.mutation(inventory.requestSaleApproval, { standId: s._id, buyerName: "Tendai Moyo", planId: plan, schedule: rows() })).rejects.toThrow(/already has a sale waiting/);
+
+    // Agents see their own; managers see all.
+    t.as(agentB);
+    expect((await t.query<{ rows: Row[] }>(inventory.saleRequests, {})).rows).toHaveLength(0);
+    t.as(director);
+    expect((await t.query<{ rows: Row[] }>(inventory.saleRequests, {})).rows).toHaveLength(1);
+
+    const saleId = await t.mutation<Id>(inventory.approveSaleRequest, { requestId });
+    const sale = (await t.db.get(saleId))!;
+    expect(sale.agentUserId).toBe(agentA);
+    expect(sale.schedule.map((r: Row) => r.amount)).toEqual([2_000, 10_000, 10_000]);
+    expect((await stand("1")).status).toBe("sold");
+    expect((await t.db.get(requestId))!.status).toBe("approved");
+    expect(alerts(agentA, "dev_sale_approved")).toHaveLength(1);
+    await expect(t.mutation(inventory.approveSaleRequest, { requestId })).rejects.toThrow(/already been dealt with/);
+  });
+
+  it("declining keeps the hold, and the agent can still sell on the plan", async () => {
+    const s = await stand("2");
+    t.as(agentA);
+    const requestId = await t.mutation<Id>(inventory.requestSaleApproval, { standId: s._id, buyerName: "Rudo", planId: plan, planOptions: { start: addDays(today(), 90), firstDue: addDays(today(), 120) } });
+    expect((await t.db.get(requestId))!.changes.join(" ")).toMatch(/more than a month/);
+    t.as(director);
+    await t.mutation(inventory.declineSaleRequest, { requestId, note: "Deposit must be this month" });
+    expect((await t.db.get(requestId))!.status).toBe("declined");
+    expect((await stand("2")).status).toBe("reserved");
+    expect(alerts(agentA, "dev_sale_declined")[0].body).toMatch(/Deposit must be this month/);
+    t.as(agentA);
+    await t.mutation(inventory.sell, { standId: s._id, buyerName: "Rudo", planId: plan, planOptions: { start: today(), firstDue: addDays(today(), 30) } });
+    expect((await stand("2")).status).toBe("sold");
+  });
+
+  it("refuses a request for the plan's own terms, from a manager, or on another agent's hold", async () => {
+    const s = await stand("3");
+    t.as(agentA);
+    await expect(
+      t.mutation(inventory.requestSaleApproval, { standId: s._id, buyerName: "X", planId: plan, planOptions: { start: today(), firstDue: addDays(today(), 30) } })
+    ).rejects.toThrow(/plan's own terms/);
+    t.as(director);
+    await expect(t.mutation(inventory.requestSaleApproval, { standId: s._id, buyerName: "X", planId: plan, schedule: rows() })).rejects.toThrow(/yourself/);
+    t.as(agentB);
+    await t.mutation(inventory.reserve, { standId: s._id, name: "Ben's buyer" });
+    t.as(agentA);
+    await expect(t.mutation(inventory.requestSaleApproval, { standId: s._id, buyerName: "X", planId: plan, schedule: rows() })).rejects.toThrow(/another agent's buyer/);
+    expect(t.db.all("devSaleRequests")).toHaveLength(0);
+  });
+
+  it("a request falls away when the hold is released or the stand is sold another way", async () => {
+    t.as(agentA);
+    const r1 = await t.mutation<Id>(inventory.requestSaleApproval, { standId: (await stand("4"))._id, buyerName: "A", planId: plan, schedule: rows() });
+    await t.mutation(inventory.release, { standId: (await stand("4"))._id });
+    expect((await t.db.get(r1))!.status).toBe("closed");
+    expect((await stand("4")).status).toBe("available");
+
+    const r2 = await t.mutation<Id>(inventory.requestSaleApproval, { standId: (await stand("5"))._id, buyerName: "B", planId: plan, schedule: rows() });
+    t.as(director);
+    await t.mutation(inventory.sell, { standId: (await stand("5"))._id, buyerName: "B", planId: plan, planOptions: { start: today(), firstDue: addDays(today(), 30) } });
+    expect((await t.db.get(r2))!.status).toBe("closed");
+    await expect(t.mutation(inventory.approveSaleRequest, { requestId: r2 })).rejects.toThrow(/already been dealt with/);
   });
 });

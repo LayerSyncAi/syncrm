@@ -44,7 +44,7 @@ type AuditCategory =
   | "dev"
   | "other";
 
-type EmailStatus = "sent" | "failed" | "dev_logged";
+type EmailStatus = "sent" | "failed" | "dev_logged" | "bounced" | "complained";
 
 const AUDIT_CATEGORY_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "", label: "All categories" },
@@ -66,6 +66,8 @@ const EMAIL_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "sent", label: "Sent" },
   { value: "failed", label: "Failed" },
   { value: "dev_logged", label: "Dev (no API key)" },
+  { value: "bounced", label: "Bounced" },
+  { value: "complained", label: "Marked as spam" },
 ];
 
 const EMAIL_KIND_OPTIONS: Array<{ value: string; label: string }> = [
@@ -178,7 +180,7 @@ export default function LogsPage() {
         />
         <SummaryCard
           icon={<XCircle className="h-4 w-4 text-red-500" />}
-          label="Failed emails (24h)"
+          label="Failed or bounced (24h)"
           value={summary ? summary.failedEmails24h : "—"}
           tone={summary && summary.failedEmails24h > 0 ? "danger" : "default"}
         />
@@ -439,6 +441,14 @@ function EmailStatusBadge({ status }: { status: EmailStatus }) {
       <Badge variant="danger" className="inline-flex items-center gap-1">
         <AlertCircle className="h-3 w-3" />
         Failed
+      </Badge>
+    );
+  }
+  if (status === "bounced" || status === "complained") {
+    return (
+      <Badge variant="danger" className="inline-flex items-center gap-1">
+        <AlertCircle className="h-3 w-3" />
+        {status === "bounced" ? "Bounced" : "Spam"}
       </Badge>
     );
   }

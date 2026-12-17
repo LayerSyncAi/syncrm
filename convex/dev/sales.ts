@@ -647,7 +647,9 @@ export const receivePayment = mutation({
         const base = capitalShare(s.schedule, s.paidToDate, amount, { includePlanInterest: !!s.plan?.commissionOnInterest });
         await recordAgentCommission(ctx, s, dev, { date: args.date, reference: number, base });
       } else if (st && st.balance <= 0) {
-        const done = (await ctx.db.query("devAgentCommissions").withIndex("by_sale", (q) => q.eq("saleId", s._id)).collect()).some((r) => r.reference === "fully paid" && r.status !== "reversed");
+        // Earned once; again only if the earlier one was reversed or taken back.
+        const rows = await ctx.db.query("devAgentCommissions").withIndex("by_sale", (q) => q.eq("saleId", s._id)).collect();
+        const done = rows.some((r) => r.reference === "fully paid" && r.status !== "reversed" && !rows.some((x) => x.takesBackId === r._id));
         if (!done) await recordAgentCommission(ctx, s, dev, { date: args.date, reference: "fully paid", base: s.price });
       }
     }

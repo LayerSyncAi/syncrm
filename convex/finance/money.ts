@@ -5,7 +5,7 @@
  *
  * Rent and deposits are recorded in SyncStay and arrive through posting.ts.
  */
-import { reverseAgentCommission } from "../dev/crm";
+import { reopenAgentCommissionPayout, reverseAgentCommission } from "../dev/crm";
 import { ConvexError, v } from "convex/values";
 import { mutation, query, MutationCtx, QueryCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
@@ -311,6 +311,8 @@ export async function afterReverse(ctx: MutationCtx, tx: Doc<"finTransactions">)
     // The agent's share of commission on a reversed stand receipt goes back too (Sync Dev 3.5).
     if (tx.kind === "receipt" && tx.number) await reverseAgentCommission(ctx, tx.standId, tx.number);
   }
+  // A payout of agents' stand commission: what it paid is owed again.
+  if (tx.kind === "payment" && tx.agentUserId) await reopenAgentCommissionPayout(ctx, tx._id);
 }
 
 // ── Lists ────────────────────────────────────────────────────────────
