@@ -166,11 +166,19 @@ export const devTables = {
     commissionConfigId: v.optional(v.id("commissionConfigs")),
     status: v.union(v.literal("pending"), v.literal("paid"), v.literal("reversed")),
     paidAt: v.optional(v.number()),
+    // With SyncFinance: the payment that paid it out. Reversing that payment
+    // in Finance puts the commission back to be paid.
+    payoutTxId: v.optional(v.id("finTransactions")),
+    // A take-back: the receipt behind a commission already paid out was
+    // reversed, so this row (a negative amount) comes off the agent's next
+    // payout. Points at the row it takes back.
+    takesBackId: v.optional(v.id("devAgentCommissions")),
     createdAt: v.number(),
   })
     .index("by_sale", ["saleId"])
     .index("by_agent", ["agentUserId"])
-    .index("by_org", ["orgId"]),
+    .index("by_org", ["orgId"])
+    .index("by_payout_tx", ["payoutTxId"]),
 
   // One stand-list upload (4.2), so it can be undone as a whole.
   devStandImports: defineTable({

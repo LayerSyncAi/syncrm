@@ -33,6 +33,9 @@ type Row = {
   agentPct: number;
   amount: number;
   status: "pending" | "paid" | "reversed";
+  // A negative row: the receipt behind commission already paid was reversed.
+  takesBack: boolean;
+  payoutNumber: string | null;
 };
 
 const STATUS: Record<Row["status"], { label: string; variant: BadgeProps["variant"] }> = {
@@ -40,6 +43,12 @@ const STATUS: Record<Row["status"], { label: string; variant: BadgeProps["varian
   paid: { label: "Paid", variant: "success" },
   reversed: { label: "Reversed", variant: "neutral" },
 };
+
+/** The badge for a row: a take-back reads as one. */
+function statusOf(r: Row): { label: string; variant: BadgeProps["variant"] } {
+  if (r.takesBack) return r.status === "pending" ? { label: "To take back", variant: "danger" } : { label: "Taken back", variant: "neutral" };
+  return STATUS[r.status];
+}
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -110,7 +119,7 @@ export function MyStandCommissions() {
                 <TableCell className="text-right">{r.agentPct}%</TableCell>
                 <TableCell className="text-right whitespace-nowrap font-medium">{money(r.amount, r.currency)}</TableCell>
                 <TableCell>
-                  <Badge variant={STATUS[r.status].variant}>{STATUS[r.status].label}</Badge>
+                  <Badge variant={statusOf(r).variant}>{statusOf(r).label}</Badge>
                 </TableCell>
               </TableRow>
             ))}
@@ -125,12 +134,12 @@ export function MyStandCommissions() {
               <div className="min-w-0">
                 <StandLabel r={r} />
                 <p className="text-xs text-text-muted">
-                  {dateLabel(r.date)} · {r.agentPct}% of {money(r.agencyCommission, r.currency)}
+                  {dateLabel(r.date)} · {r.takesBack ? `receipt ${r.reference}` : `${r.agentPct}% of ${money(r.agencyCommission, r.currency)}`}
                 </p>
               </div>
               <div className="shrink-0 text-right">
                 <p className="font-semibold">{money(r.amount, r.currency)}</p>
-                <Badge variant={STATUS[r.status].variant}>{STATUS[r.status].label}</Badge>
+                <Badge variant={statusOf(r).variant}>{statusOf(r).label}</Badge>
               </div>
             </div>
           </div>
@@ -147,6 +156,9 @@ export function AgentStandCommissions() {
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [showPaid, setShowPaid] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const [date, setDate] = React.useState(() => new Date().toLocaleDateString("en-CA"));
+  const [method, setMethod] = React.useState<"bank_transfer" | "cash" | "mobile_money" | "other">("bank_transfer");
+  const [reference, setReference] = React.useState("");
 
   const rows = React.useMemo(() => ((data?.canManage ? data.rows : []) as Row[]), [data]);
 
@@ -162,6 +174,7 @@ export function AgentStandCommissions() {
   }, [rows, showPaid]);
 
   if (!data || !data.canManage || rows.length === 0) return null;
+  const canPay = data.canPay;
 
   const allPending = pendingTotals(rows);
   const pendingIds = (list: Row[]) => list.filter((r) => r.status === "pending").map((r) => r._id as string);
@@ -193,10 +206,13 @@ export function AgentStandCommissions() {
     if (!ids.length) return;
     setBusy(true);
     try {
-      const res = await markPaid({ ids });
+      const res = await markPaid(data?.financeOn ? { ids, date, method, reference: reference.trim() || undefined } : { ids });
       animatedToast.success("Marked as paid", {
-        description: `${res.paid} stand commission ${res.paid === 1 ? "payment" : "payments"} to agents (${formatTotals(selectedTotals)}).`,
+        description: res.payments.length
+          ? `Recorded in SyncFinance as ${res.payments.join(", ")} (${formatTotals(selectedTotals)}).`
+          : `${res.paid} stand commission ${res.paid === 1 ? "row" : "rows"} to agents (${formatTotals(selectedTotals)}).`,
       });
+      setReference("");
       setSelected(new Set());
     } catch (e) {
       animatedToast.error("Could not mark as paid", { description: getErrorMessage(e) });
@@ -220,11 +236,36 @@ export function AgentStandCommissions() {
             <input type="checkbox" className="h-4 w-4" checked={showPaid} onChange={(e) => setShowPaid(e.target.checked)} />
             Show paid and reversed
           </label>
-          <Button onClick={submit} disabled={busy || selected.size === 0}>
-            {busy ? "Saving..." : selected.size > 0 ? `Mark paid (${formatTotals(selectedTotals)})` : "Mark paid"}
-          </Button>
+          {canPay && (
+            <Button onClick={submit} disabled={busy || selected.size === 0}>
+              {busy ? "Saving..." : selected.size > 0 ? `Mark paid (${formatTotals(selectedTotals)})` : "Mark paid"}
+            </Button>
+          )}
         </div>
       </div>
+      {canPay && data.financeOn && selected.size > 0 && (
+        <div className="flex flex-wrap items-end gap-3 rounded-[12px] border border-border p-3 text-sm">
+          <label className="space-y-1">
+            <span className="block text-text-muted">Paid on</span>
+            <input type="date" className="h-9 rounded-md border border-border bg-transparent px-2" value={date} onChange={(e) => setDate(e.target.value)} />
+          </label>
+          <label className="space-y-1">
+            <span className="block text-text-muted">Paid by</span>
+            <select className="h-9 rounded-md border border-border bg-transparent px-2" value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
+              <option value="bank_transfer">Bank transfer</option>
+              <option value="cash">Cash</option>
+              <option value="mobile_money">Mobile money</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <label className="min-w-[160px] flex-1 space-y-1">
+            <span className="block text-text-muted">Reference (optional)</span>
+            <input className="h-9 w-full rounded-md border border-border bg-transparent px-2" value={reference} onChange={(e) => setReference(e.target.value)} />
+          </label>
+          <p className="w-full text-xs text-text-muted">Each agent gets one SyncFinance payment, out of the business account (or the cash float for cash). Take-backs you tick come off it.</p>
+        </div>
+      )}
+      {!canPay && <p className="text-xs text-text-muted">Paying agents is recorded in SyncFinance, so a director or accounts marks it paid.</p>}
 
       {groups.length === 0 ? (
         <p className="rounded-[20px] border border-border bg-card-bg p-4 text-sm text-text-muted shadow-[var(--shadow-card)]">
@@ -239,7 +280,7 @@ export function AgentStandCommissions() {
               <div key={g.agent} className="rounded-[20px] border border-border bg-card-bg shadow-[var(--shadow-card)] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="flex items-center gap-2 font-semibold">
-                    {ids.length > 0 && (
+                    {canPay && ids.length > 0 && (
                       <input
                         type="checkbox"
                         className="h-4 w-4"
@@ -262,7 +303,7 @@ export function AgentStandCommissions() {
                         <input
                           type="checkbox"
                           className="mt-1 h-4 w-4"
-                          disabled={r.status !== "pending"}
+                          disabled={!canPay || r.status !== "pending"}
                           checked={selected.has(r._id)}
                           onChange={() => toggle(r._id)}
                           aria-label={`Tick ${r.development} stand ${r.standNumber}`}
@@ -273,13 +314,14 @@ export function AgentStandCommissions() {
                           </Link>
                           <span className="block text-xs text-text-muted">
                             {dateLabel(r.date)}
-                            {r.buyerName ? ` · ${r.buyerName}` : ""} · {r.agentPct}% of {money(r.agencyCommission, r.currency)}
+                            {r.buyerName ? ` · ${r.buyerName}` : ""} · {r.takesBack ? `receipt ${r.reference}` : `${r.agentPct}% of ${money(r.agencyCommission, r.currency)}`}
+                            {r.payoutNumber ? ` · Finance ${r.payoutNumber}` : ""}
                           </span>
                         </span>
                       </label>
                       <div className="flex items-center gap-3">
                         <span className="font-medium">{money(r.amount, r.currency)}</span>
-                        <Badge variant={STATUS[r.status].variant}>{STATUS[r.status].label}</Badge>
+                        <Badge variant={statusOf(r).variant}>{statusOf(r).label}</Badge>
                       </div>
                     </div>
                   ))}

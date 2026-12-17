@@ -11,6 +11,7 @@ import * as sales from "../../convex/dev/sales";
 import * as plans from "../../convex/dev/plans";
 import * as crm from "../../convex/dev/crm";
 import * as imports from "../../convex/dev/imports";
+import * as money from "../../convex/finance/money";
 import { checkStandRows, standRowsFromSheet } from "../../convex/dev/lib";
 import * as XLSX from "xlsx";
 
@@ -523,5 +524,98 @@ describe("Stand list upload", () => {
     await t.db.patch(old, { _creationTime: Date.now() - 60 * 60_000 });
     await expect(t.mutation(imports.attachPlanFile, { developmentId: dev, storageId: old, fileName: "Old.pdf" })).rejects.toThrow(/Upload the plan again/);
     expect(((await t.db.get(dev))!.planFiles ?? []).length).toBe(1);
+  });
+});
+
+describe("Agent commission and SyncFinance", () => {
+  async function soldAndPaid() {
+    t.as(director);
+    const saleId = await t.mutation<Id>(inventory.sell, {
+      standId: (await stand("1"))._id,
+      buyerName: "Tendai Moyo",
+      agentUserId: agentA,
+      planId: plan,
+      planOptions: { start: today(), firstDue: addDays(today(), 30) },
+    });
+    const r1 = await t.mutation<{ number: string; txId?: Id }>(sales.receivePayment, { standId: saleId, date: today(), amount: 5_600, method: "cash", emailStatement: false });
+    return { saleId, r1 };
+  }
+
+  it("without SyncFinance, a reversed receipt takes paid commission back from the next payout", async () => {
+    await setup();
+    const { saleId, r1 } = await soldAndPaid();
+    const [row] = t.db.all("devAgentCommissions");
+    await t.mutation(crm.markAgentCommissionsPaid, { ids: [row._id] });
+    expect(t.db.all("finTransactions")).toHaveLength(0);
+
+    const pay1 = await one("devPayments", (p) => p.number === r1.number);
+    await t.mutation(sales.reverseDevPayment, { paymentId: pay1._id, reason: "Bounced" });
+    let rows = t.db.all("devAgentCommissions");
+    const back = rows.find((r) => r.takesBackId === row._id)!;
+    expect(back.amount).toBe(-165);
+    expect(back.status).toBe("pending");
+    expect(rows.find((r) => r._id === row._id)!.status).toBe("paid");
+    // Reversing again does not take it back twice.
+    await t.db.patch(pay1._id, { reversedAt: undefined });
+    await t.mutation(sales.reverseDevPayment, { paymentId: pay1._id, reason: "Again" });
+    expect(t.db.all("devAgentCommissions").filter((r) => r.takesBackId)).toHaveLength(1);
+
+    // A take-back on its own cannot be paid out.
+    await expect(t.mutation(crm.markAgentCommissionsPaid, { ids: [back._id] })).rejects.toThrow(/taken back/);
+    // The next commission pays net of it.
+    await t.mutation(sales.receivePayment, { standId: saleId, date: today(), amount: 6_000, method: "cash", emailStatement: false });
+    rows = t.db.all("devAgentCommissions").filter((r) => r.status === "pending");
+    expect(rows).toHaveLength(2);
+    const res = await t.mutation<{ paid: number }>(crm.markAgentCommissionsPaid, { ids: rows.map((r) => r._id) });
+    expect(res.paid).toBe(2);
+
+    // Cancelling the sale leaves paid commission and take-backs alone.
+    await t.mutation(sales.cancelStand, { standId: saleId, reason: "Pulled out" });
+    expect(t.db.all("devAgentCommissions").filter((r) => r.status === "reversed")).toHaveLength(0);
+  });
+
+  it("with SyncFinance, paying records one Finance payment per agent, and reversing it owes the commission again", async () => {
+    await setup(["crm", "dev", "finance"]);
+    await soldAndPaid();
+    t.as(director);
+    await t.mutation(sales.receivePayment, { standId: t.db.all("finStands")[0]._id, date: today(), amount: 1_000, method: "cash", emailStatement: false });
+    const rows = t.db.all("devAgentCommissions");
+    expect(rows).toHaveLength(2);
+    const total = rows.reduce((a, r) => a + r.amount, 0);
+
+    const res = await t.mutation<{ paid: number; payments: string[] }>(crm.markAgentCommissionsPaid, { ids: rows.map((r) => r._id), method: "bank_transfer", reference: "EFT 42" });
+    expect(res.payments).toHaveLength(1);
+    const payout = t.db.all("finTransactions").find((x) => x.kind === "payment")!;
+    expect(payout.agentUserId).toBe(agentA);
+    expect(payout.reference).toBe("EFT 42");
+    const lines = t.db.all("finLines").filter((l) => l.txId === payout._id);
+    expect(lines.find((l) => l.accountId)!.amount).toBeCloseTo(-total, 2);
+    expect(lines.find((l) => l.ledger === "agency")!.amount).toBeCloseTo(-total, 2);
+    expect(t.db.all("devAgentCommissions").every((r) => r.status === "paid" && r.payoutTxId === payout._id)).toBe(true);
+
+    // The payment reversed in Finance: the commission is owed again.
+    await t.mutation(money.reverse, { txId: payout._id, reason: "Paid the wrong agent" });
+    expect(t.db.all("devAgentCommissions").every((r) => r.status === "pending" && !r.payoutTxId)).toBe(true);
+  });
+
+  it("with SyncFinance, a receipt reversed in Finance takes back commission already paid", async () => {
+    await setup(["crm", "dev", "finance"]);
+    const { r1 } = await soldAndPaid();
+    const [row] = t.db.all("devAgentCommissions");
+    await t.mutation(crm.markAgentCommissionsPaid, { ids: [row._id] });
+    const receipt = t.db.all("finTransactions").find((x) => x.kind === "receipt" && x.number === r1.number)!;
+    await t.mutation(money.reverse, { txId: receipt._id, reason: "Cheque bounced" });
+    const back = t.db.all("devAgentCommissions").find((r) => r.takesBackId === row._id)!;
+    expect(back.amount).toBe(-row.amount);
+    expect(back.status).toBe("pending");
+  });
+
+  it("with SyncFinance, a sales manager cannot pay agents", async () => {
+    await setup(["crm", "dev", "finance"]);
+    await soldAndPaid();
+    const manager = await t.db.insert("users", { name: "Sam", email: "sam@test.co", role: "agent", estateRoles: ["sales_manager"], isActive: true, orgId: org, createdAt: 1, updatedAt: 1 });
+    t.as(manager);
+    const [row] = t.db.all("devAgentCommissions");
+    await expect(t.mutation(crm.markAgentCommissionsPaid, { ids: [row._id] })).rejects.toThrow(/director or accounts/);
   });
 });

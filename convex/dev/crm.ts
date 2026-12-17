@@ -21,6 +21,9 @@ import { orgModules } from "../lib/modules";
 import { notifyUsers } from "../lib/notify";
 import { feeOn, round2 } from "../finance/lib";
 import { todayForOrg, userLabel } from "../stay/shared";
+import { formatAmount, isValidDate } from "../stay/ledger";
+import { categoryByKey, ensureAccount, getAccount, nextNumber, postTransaction } from "../finance/core";
+import { finMethod } from "../schemas/finance";
 import { requireSales, requireManage, canSeeSale, getDevelopment, devAudit } from "./access";
 import { upsertBuyer } from "./sales";
 import { logStandEvent } from "./events";
@@ -581,24 +584,63 @@ export async function recordAgentCommission(
 }
 
 /**
- * A reversed payment takes its agent commission back (unless already paid
- * out). Call after the sale is recomputed: if it is no longer fully paid,
- * the "fully paid" commission goes back too.
+ * A reversed payment takes its agent commission back. Call after the sale is
+ * recomputed: if it is no longer fully paid, the "fully paid" commission goes
+ * back too. Commission not yet paid out is simply reversed; commission the
+ * agent was already paid becomes a take-back, a negative row that comes off
+ * their next payout.
  */
 export async function reverseAgentCommission(ctx: MutationCtx, saleId: Id<"finStands">, reference: string) {
   const rows = await ctx.db.query("devAgentCommissions").withIndex("by_sale", (q) => q.eq("saleId", saleId)).collect();
   const sale = await ctx.db.get(saleId);
   const unpaid = !!sale && sale.balance > 0;
+  const takenBack = new Set(rows.filter((r) => r.takesBackId && r.status !== "reversed").map((r) => r.takesBackId as string));
+  let today: string | null = null;
   for (const r of rows) {
-    if (r.status !== "pending") continue;
-    if (r.reference === reference || (unpaid && r.reference === "fully paid")) await ctx.db.patch(r._id, { status: "reversed" });
+    if (r.takesBackId) continue;
+    if (!(r.reference === reference || (unpaid && r.reference === "fully paid"))) continue;
+    if (r.status === "pending") {
+      await ctx.db.patch(r._id, { status: "reversed" });
+    } else if (r.status === "paid" && !takenBack.has(r._id)) {
+      today = today ?? (await todayForOrg(ctx, r.orgId));
+      await ctx.db.insert("devAgentCommissions", {
+        orgId: r.orgId,
+        developmentId: r.developmentId,
+        saleId: r.saleId,
+        agentUserId: r.agentUserId,
+        date: today,
+        reference: `${r.reference} reversed`,
+        currency: r.currency,
+        base: -r.base,
+        agencyCommission: -r.agencyCommission,
+        agentPct: r.agentPct,
+        amount: -r.amount,
+        commissionConfigId: r.commissionConfigId,
+        status: "pending",
+        takesBackId: r._id,
+        createdAt: Date.now(),
+      });
+    }
   }
 }
 
-/** A cancelled sale: commission not yet paid to the agent is taken back. */
+/**
+ * A payout of stand commission was reversed in SyncFinance: what it paid is
+ * owed to the agents again.
+ */
+export async function reopenAgentCommissionPayout(ctx: MutationCtx, payoutTxId: Id<"finTransactions">) {
+  const rows = await ctx.db.query("devAgentCommissions").withIndex("by_payout_tx", (q) => q.eq("payoutTxId", payoutTxId)).collect();
+  for (const r of rows) if (r.status === "paid") await ctx.db.patch(r._id, { status: "pending", paidAt: undefined, payoutTxId: undefined });
+  return rows.length;
+}
+
+/**
+ * A cancelled sale: commission not yet paid to the agent is taken back.
+ * Commission already paid stays paid, and so does a take-back still owed.
+ */
 export async function reverseAllAgentCommission(ctx: MutationCtx, saleId: Id<"finStands">) {
   const rows = await ctx.db.query("devAgentCommissions").withIndex("by_sale", (q) => q.eq("saleId", saleId)).collect();
-  for (const r of rows) if (r.status === "pending") await ctx.db.patch(r._id, { status: "reversed" });
+  for (const r of rows) if (r.status === "pending" && !r.takesBackId) await ctx.db.patch(r._id, { status: "reversed" });
 }
 
 /** Agents' commission on stand sales: an agent's own, or everyone's for managers (SyncFinance's "owed to agents"). */
@@ -607,6 +649,7 @@ export const listAgentCommissions = query({
   handler: async (ctx, args) => {
     const access = await requireSalesOptional(ctx);
     if (!access) return null;
+    const payouts = new Map<string, Doc<"finTransactions"> | null>();
     const rows =
       args.mine || !access.canManage
         ? await ctx.db.query("devAgentCommissions").withIndex("by_agent", (q) => q.eq("agentUserId", access.user._id)).collect()
@@ -619,6 +662,8 @@ export const listAgentCommissions = query({
       if (!sales.has(r.saleId)) sales.set(r.saleId, await ctx.db.get(r.saleId));
       if (!devs.has(r.developmentId)) devs.set(r.developmentId, await ctx.db.get(r.developmentId));
       const s = sales.get(r.saleId);
+      if (r.payoutTxId && !payouts.has(r.payoutTxId)) payouts.set(r.payoutTxId, await ctx.db.get(r.payoutTxId));
+      const payout = r.payoutTxId ? payouts.get(r.payoutTxId) : null;
       out.push({
         _id: r._id,
         date: r.date,
@@ -634,29 +679,106 @@ export const listAgentCommissions = query({
         agentPct: r.agentPct,
         amount: r.amount,
         status: r.status,
+        takesBack: !!r.takesBackId,
+        // The SyncFinance payment that paid it, when there is one.
+        payoutNumber: payout?.number ?? null,
       });
     }
-    return { rows: out.sort((a, b) => (a.date < b.date ? 1 : -1)), canManage: access.canManage };
+    return {
+      rows: out.sort((a, b) => (a.date < b.date ? 1 : -1)),
+      canManage: access.canManage,
+      // With SyncFinance, paying agents is a Finance payment: directors and accounts only.
+      financeOn: access.financeOn,
+      canPay: access.canManage && (!access.financeOn || access.canReverse),
+    };
   },
 });
 
-/** Mark agents' stand commission as paid out (managers). */
+/**
+ * Mark agents' stand commission as paid out (managers). With SyncFinance it
+ * is a real payment: one Finance payment per agent and currency, out of the
+ * business account (or the cash float), so the books show it. Take-backs
+ * ticked with it come off the payment; a payment cannot be nil or negative.
+ */
 export const markAgentCommissionsPaid = mutation({
-  args: { ids: v.array(v.id("devAgentCommissions")) },
+  args: {
+    ids: v.array(v.id("devAgentCommissions")),
+    // For the SyncFinance payment. Date defaults to today, method to bank transfer.
+    date: v.optional(v.string()),
+    method: v.optional(finMethod),
+    accountId: v.optional(v.id("finAccounts")),
+    reference: v.optional(v.string()),
+  },
   handler: async (ctx, args) => {
     const access = await requireSales(ctx);
     requireManage(access);
-    let n = 0;
-    let total = 0;
+    if (access.financeOn && !access.canReverse) throw new ConvexError("Paying agents is a SyncFinance payment. Ask a director or accounts.");
+    const rows: Doc<"devAgentCommissions">[] = [];
     for (const id of args.ids) {
       const r = await ctx.db.get(id);
       if (!r || r.orgId !== access.orgId || r.status !== "pending") continue;
-      await ctx.db.patch(r._id, { status: "paid", paidAt: Date.now() });
-      n++;
-      total = round2(total + r.amount);
+      if (!rows.some((x) => x._id === r._id)) rows.push(r);
     }
-    if (n) await devAudit(ctx, access, { action: "dev.agent_commission_paid", description: `Marked ${n} stand commission payments to agents as paid (${total})`, targetType: "organization", targetId: access.orgId });
-    return { paid: n };
+    // One payout per agent and currency.
+    const groups = new Map<string, Doc<"devAgentCommissions">[]>();
+    for (const r of rows) groups.set(`${r.agentUserId}|${r.currency}`, [...(groups.get(`${r.agentUserId}|${r.currency}`) ?? []), r]);
+    const today = await todayForOrg(ctx, access.orgId);
+    const date = args.date ?? today;
+    if (!isValidDate(date)) throw new ConvexError("Enter a valid date");
+    if (date > today) throw new ConvexError("The date cannot be in the future");
+    const method = args.method ?? "bank_transfer";
+    const account = args.accountId ? await getAccount(ctx, access.orgId, args.accountId) : null;
+    const now = Date.now();
+    let n = 0;
+    const totals: string[] = [];
+    const numbers: string[] = [];
+    for (const list of groups.values()) {
+      const { agentUserId, currency } = list[0];
+      const net = round2(list.reduce((a, r) => a + r.amount, 0));
+      const agent = await ctx.db.get(agentUserId);
+      if (!(net > 0)) {
+        throw new ConvexError(`What is taken back from ${userLabel(agent)} is more than the commission ticked. Tick more of their commission, or leave the take-back for their next payout.`);
+      }
+      let payoutTxId: Id<"finTransactions"> | undefined;
+      if (access.financeOn) {
+        const from = account ?? (await ensureAccount(ctx, access.orgId, method === "cash" ? "cash" : "business", currency));
+        if (from.currency !== currency) throw new ConvexError(`${from.name} is in ${from.currency}; this commission is in ${currency}`);
+        const number = await nextNumber(ctx, access.orgId, "payment");
+        const stands = [...new Set(list.map((r) => r.saleId as string))];
+        payoutTxId = await postTransaction(
+          ctx,
+          access,
+          {
+            date,
+            kind: "payment",
+            number,
+            description: `Stand commission to ${userLabel(agent)} (${stands.length} ${stands.length === 1 ? "sale" : "sales"})`,
+            method,
+            reference: args.reference?.trim() || undefined,
+            counterparty: userLabel(agent),
+            agentUserId,
+            developmentId: list.every((r) => r.developmentId === list[0].developmentId) ? list[0].developmentId : undefined,
+          },
+          [
+            { currency, amount: -net, accountId: from._id },
+            { currency, amount: -net, ledger: "agency", categoryId: await categoryByKey(ctx, access.orgId, "agent_commission") },
+          ]
+        );
+        numbers.push(number);
+      }
+      for (const r of list) await ctx.db.patch(r._id, { status: "paid", paidAt: now, payoutTxId });
+      n += list.length;
+      totals.push(formatAmount(net, currency));
+    }
+    if (n) {
+      await devAudit(ctx, access, {
+        action: "dev.agent_commission_paid",
+        description: `Marked ${n} stand commission ${n === 1 ? "row" : "rows"} to agents as paid (${totals.join(", ")})${numbers.length ? `: Finance ${numbers.join(", ")}` : ""}`,
+        targetType: "organization",
+        targetId: access.orgId,
+      });
+    }
+    return { paid: n, payments: numbers };
   },
 });
 
