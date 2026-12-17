@@ -142,6 +142,8 @@ import type * as stay_money from "../stay/money.js";
 import type * as stay_payments from "../stay/payments.js";
 import type * as stay_people from "../stay/people.js";
 import type * as stay_properties from "../stay/properties.js";
+import type * as stay_propertyMoney from "../stay/propertyMoney.js";
+import type * as stay_propertyMoneyLib from "../stay/propertyMoneyLib.js";
 import type * as stay_repairApproval from "../stay/repairApproval.js";
 import type * as stay_reports from "../stay/reports.js";
 import type * as stay_settings from "../stay/settings.js";
@@ -310,6 +312,8 @@ declare const fullApi: ApiFromModules<{
   "stay/payments": typeof stay_payments;
   "stay/people": typeof stay_people;
   "stay/properties": typeof stay_properties;
+  "stay/propertyMoney": typeof stay_propertyMoney;
+  "stay/propertyMoneyLib": typeof stay_propertyMoneyLib;
   "stay/repairApproval": typeof stay_repairApproval;
   "stay/reports": typeof stay_reports;
   "stay/settings": typeof stay_settings;

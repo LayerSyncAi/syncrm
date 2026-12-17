@@ -4,7 +4,7 @@ import * as React from "react";
 import { use } from "react";
 import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
-import { Download, FileSignature, Pencil, Receipt, UsersRound } from "lucide-react";
+import { Download, FileSignature, FileSpreadsheet, Pencil, Receipt, UsersRound } from "lucide-react";
 import { api } from "../../../../../../convex/_generated/api";
 import { Id } from "../../../../../../convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,10 @@ import { PersonFields, personArg, personFormFrom, type PersonForm } from "@/comp
 import { useRecordPayment } from "@/components/stay/record-payment";
 import { PortalAccess } from "@/components/stay/portal-access";
 import { dateLabel, heldInLabel, money, todayLocal } from "@/lib/stay/format";
-import { downloadTenantStatementPdf } from "@/lib/stay/tenant-statement-pdf";
+import { downloadTenantStatementPdf, type TenantStatementData } from "@/lib/stay/tenant-statement-pdf";
+import { downloadTenantStatementXlsx } from "@/lib/stay/tenant-statement-xlsx";
+import { PeriodPicker } from "@/components/stay/period-picker";
+import { periodTitle, presetPeriod, sliceStatement, type Period } from "@/lib/stay/period";
 
 export default function StayTenantPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -35,7 +38,10 @@ export default function StayTenantPage({ params }: { params: Promise<{ id: strin
   const [form, setForm] = React.useState<PersonForm | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
-  const [downloading, setDownloading] = React.useState(false);
+  const [downloading, setDownloading] = React.useState<"pdf" | "xlsx" | null>(null);
+  const [today] = React.useState(todayLocal);
+  const [period, setPeriod] = React.useState<Period>(() => presetPeriod("all", today));
+  const sliced = period.preset !== "all";
 
   if (tenant === undefined) return <ListSkeleton />;
   if (tenant === null) {
@@ -75,36 +81,42 @@ export default function StayTenantPage({ params }: { params: Promise<{ id: strin
     }
   };
 
-  const downloadStatement = async () => {
-    setDownloading(true);
+  const accounts = tenant.accounts.map((a) => ({ ...a, period: sliced ? sliceStatement(a.lines, period) : null }));
+
+  const statementData = (): TenantStatementData => ({
+    agency: {
+      name: org?.name ?? branding?.orgName ?? "",
+      address: org?.address || undefined,
+      phone: org?.phone || undefined,
+      email: org?.email || undefined,
+      vatNumber: org?.vatNumber || undefined,
+    },
+    tenant: { name: tenant.name, phone: tenant.phone, email: tenant.email, idNumber: tenant.idNumber },
+    accounts: accounts.map((a) => ({
+      label: a.label,
+      status: a.status,
+      startDate: a.startDate,
+      endDate: a.endDate,
+      currency: a.currency,
+      balance: a.balance,
+      lines: a.period ? a.period.lines : a.lines,
+      period: a.period
+        ? { broughtForward: a.period.broughtForward, charged: a.period.charged, paid: a.period.paid, closing: a.period.closing }
+        : undefined,
+    })),
+    asOf: today,
+    period: sliced ? { title: periodTitle(period), from: period.from, to: period.to } : undefined,
+  });
+
+  const downloadStatement = async (kind: "pdf" | "xlsx") => {
+    setDownloading(kind);
     try {
-      await downloadTenantStatementPdf(
-        {
-          agency: {
-            name: org?.name ?? branding?.orgName ?? "",
-            address: org?.address || undefined,
-            phone: org?.phone || undefined,
-            email: org?.email || undefined,
-            vatNumber: org?.vatNumber || undefined,
-          },
-          tenant: { name: tenant.name, phone: tenant.phone, email: tenant.email, idNumber: tenant.idNumber },
-          accounts: tenant.accounts.map((a) => ({
-            label: a.label,
-            status: a.status,
-            startDate: a.startDate,
-            endDate: a.endDate,
-            currency: a.currency,
-            balance: a.balance,
-            lines: a.lines,
-          })),
-          asOf: todayLocal(),
-        },
-        branding?.logoUrl
-      );
+      if (kind === "pdf") await downloadTenantStatementPdf(statementData(), branding?.logoUrl);
+      else await downloadTenantStatementXlsx(statementData());
     } catch (e) {
       animatedToast.error("Could not create the statement", { description: getErrorMessage(e) });
     } finally {
-      setDownloading(false);
+      setDownloading(null);
     }
   };
 
@@ -116,9 +128,13 @@ export default function StayTenantPage({ params }: { params: Promise<{ id: strin
         description={tenant.managerNames.length ? `Managed by ${tenant.managerNames.join(", ")}` : undefined}
         actions={
           <>
-            <Button variant="secondary" onClick={downloadStatement} disabled={downloading}>
+            <Button variant="secondary" onClick={() => downloadStatement("pdf")} disabled={downloading !== null}>
               <Download className="h-4 w-4" />
-              {downloading ? "Preparing..." : "Download statement"}
+              {downloading === "pdf" ? "Preparing..." : "Statement PDF"}
+            </Button>
+            <Button variant="secondary" onClick={() => downloadStatement("xlsx")} disabled={downloading !== null}>
+              <FileSpreadsheet className="h-4 w-4" />
+              {downloading === "xlsx" ? "Preparing..." : "Statement Excel"}
             </Button>
             {tenant.canEdit && (
               <Button variant="secondary" onClick={openEdit}>
@@ -144,10 +160,21 @@ export default function StayTenantPage({ params }: { params: Promise<{ id: strin
         />
       </Section>
 
+      {tenant.accounts.length > 0 && (
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <PeriodPicker value={period} onChange={setPeriod} today={today} />
+          <p className="text-xs text-text-muted">
+            {sliced
+              ? `Showing ${periodTitle(period)}. The statement downloads follow this period.`
+              : "Showing the whole lease. Pick a period to see and download part of the account."}
+          </p>
+        </div>
+      )}
+
       {tenant.accounts.length === 0 ? (
         <EmptyState icon={FileSignature} title="No leases" description="This person has no lease you can see." />
       ) : (
-        tenant.accounts.map((a) => (
+        accounts.map((a) => (
           <Section
             key={a.leaseId}
             title={
@@ -188,7 +215,29 @@ export default function StayTenantPage({ params }: { params: Promise<{ id: strin
               {dateLabel(a.startDate)} to {dateLabel(a.endDate)}
               {a.credit > 0 ? `. Credit carried forward ${money(a.credit, a.currency)}.` : ""}
             </p>
-            <StatementTable lines={a.lines} currency={a.currency} />
+            {a.period ? (
+              <>
+                <StatementTable
+                  lines={a.period.lines}
+                  currency={a.currency}
+                  broughtForward={{ date: period.from, balance: a.period.broughtForward }}
+                />
+                <div className="mt-3 flex flex-wrap justify-end gap-x-6 gap-y-1 text-sm">
+                  <span className="text-text-muted">
+                    Charged <span className="font-medium text-text">{money(a.period.charged, a.currency)}</span>
+                  </span>
+                  <span className="text-text-muted">
+                    Paid <span className="font-medium text-text">{money(a.period.paid, a.currency)}</span>
+                  </span>
+                  <span className="text-text-muted">
+                    {a.period.closing < 0 ? "In credit" : "Balance"} at {dateLabel(period.to)}{" "}
+                    <span className="font-semibold text-text">{money(Math.abs(a.period.closing), a.currency)}</span>
+                  </span>
+                </div>
+              </>
+            ) : (
+              <StatementTable lines={a.lines} currency={a.currency} />
+            )}
           </Section>
         ))
       )}

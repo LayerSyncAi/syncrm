@@ -124,7 +124,7 @@ export const landlords = query({
   },
 });
 
-function lineKind(t: Doc<"finTransactions"> | null, amount: number): "opening" | "received" | "commission" | "expense" | "payout" | "deposit" | "other" {
+export function lineKind(t: Doc<"finTransactions"> | null, amount: number): "opening" | "received" | "commission" | "expense" | "payout" | "deposit" | "other" {
   if (!t) return "other";
   if (t.kind === "opening") return "opening";
   if (t.feeOfTxId) return "commission";
