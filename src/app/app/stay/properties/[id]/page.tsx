@@ -27,6 +27,8 @@ import { StayDocuments } from "@/components/stay/ops/stay-documents";
 import { UnitInspections } from "@/components/stay/ops/unit-inspections";
 import { UnitMaintenance } from "@/components/stay/ops/unit-maintenance";
 import { dateLabel, money, parseAmount, todayLocal } from "@/lib/stay/format";
+import { cn } from "@/lib/utils";
+import { PropertyMoneyTab } from "@/components/stay/property-money-tab";
 
 type Detail = NonNullable<ReturnType<typeof useDetail>>;
 function useDetail(id: Id<"stayProperties">) {
@@ -40,6 +42,7 @@ export default function StayPropertyPage({ params }: { params: Promise<{ id: str
   const [modal, setModal] = React.useState<null | "landlord" | "agreement" | "unit" | "expense">(null);
   const [openUnit, setOpenUnit] = React.useState<Id<"stayUnits"> | null>(null);
   const [editUnit, setEditUnit] = React.useState<Detail["units"][number] | null>(null);
+  const [tab, setTab] = React.useState<"overview" | "money">("overview");
 
   if (p === undefined) return <ListSkeleton />;
   if (p === null) {
@@ -78,197 +81,223 @@ export default function StayPropertyPage({ params }: { params: Promise<{ id: str
         }
       />
 
-      <Section title="Management agreement">
-        <Facts
-          items={[
-            { label: "Use", value: p.kind === "commercial" ? "Commercial" : "Residential" },
-            { label: "Management fee", value: `${p.managementFeePct}% of rent collected` },
-            { label: "Property manager", value: p.managerName ?? "Unassigned" },
-            { label: "Repairs needing landlord approval", value: p.repairApprovalThreshold !== null ? `Over ${p.repairApprovalThreshold}` : "None" },
-            { label: "Status", value: p.isActive ? "Managed" : "No longer managed" },
-            { label: "Notes", value: p.notes },
-          ]}
-        />
-      </Section>
+      <div className="inline-flex rounded-[10px] border border-border-strong p-0.5" role="tablist">
+        {(
+          [
+            ["overview", "Overview"],
+            ["money", "Money"],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            onClick={() => setTab(k)}
+            className={cn("rounded-[8px] px-4 py-1.5 text-sm font-medium", tab === k ? "bg-primary-600 text-primary-foreground" : "text-text-muted hover:text-text")}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
-      <Section
-        title="Landlord"
-        actions={
-          p.canEdit && p.landlord ? (
-            <Button size="sm" variant="secondary" onClick={() => setModal("landlord")}>
-              <Pencil className="h-4 w-4" />
-              Edit details
-            </Button>
-          ) : undefined
-        }
-      >
-        {p.landlord ? (
-          <>
-          <div className="mb-3">
-            <PortalAccess contactId={p.landlord._id} kind="landlord" canManage={p.canEdit} />
-          </div>
-          <Facts
-            items={[
-              { label: "Name", value: p.landlord.name },
-              { label: "Phone", value: p.landlord.phone ? <a href={`tel:${p.landlord.phone}`}>{p.landlord.phone}</a> : "" },
-              { label: "Email", value: p.landlord.email ? <a href={`mailto:${p.landlord.email}`}>{p.landlord.email}</a> : "" },
-              { label: p.landlord.entityKind === "company" ? "Company number" : "ID number", value: p.landlord.idNumber },
-              {
-                label: "Bank",
-                value: [p.landlord.bankDetails.bankName, p.landlord.bankDetails.branch].filter(Boolean).join(", "),
-              },
-              {
-                label: "Account",
-                value: [p.landlord.bankDetails.accountName, p.landlord.bankDetails.accountNumber].filter(Boolean).join(", "),
-              },
-            ]}
-          />
-          </>
-        ) : (
-          <p className="text-sm text-text-muted">Landlord record not found.</p>
-        )}
-      </Section>
+      {tab === "money" ? (
+        <PropertyMoneyTab stayPropertyId={p._id} />
+      ) : (
+        <>
+          <Section title="Management agreement">
+            <Facts
+              items={[
+                { label: "Use", value: p.kind === "commercial" ? "Commercial" : "Residential" },
+                { label: "Management fee", value: `${p.managementFeePct}% of rent collected` },
+                { label: "Property manager", value: p.managerName ?? "Unassigned" },
+                { label: "Repairs needing landlord approval", value: p.repairApprovalThreshold !== null ? `Over ${p.repairApprovalThreshold}` : "None" },
+                { label: "Status", value: p.isActive ? "Managed" : "No longer managed" },
+                { label: "Notes", value: p.notes },
+              ]}
+            />
+          </Section>
 
-      <Section
-        title={`Units (${p.units.length})`}
-        actions={
-          p.canEdit ? (
-            <Button size="sm" variant="secondary" onClick={() => setModal("unit")}>
-              <Plus className="h-4 w-4" />
-              Add unit
-            </Button>
-          ) : undefined
-        }
-      >
-        <ul className="divide-y divide-border">
-          {p.units.map((u) => (
-            <li key={u._id} className="flex flex-col gap-3 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{u.label}</span>
-                  <UnitStatusBadge status={u.status} />
-                  {u.bedrooms !== null && <span className="text-xs text-text-muted">{u.bedrooms} bed</span>}
-                </div>
-                {u.lease ? (
-                  <p className="mt-1 text-sm">
-                    <Link href={`/app/stay/leases/${u.lease._id}`} className="font-medium text-primary-ink hover:underline">
-                      {u.lease.tenantName}
-                    </Link>
-                    <span className="text-text-muted">
-                      {" "}
-                      {money(u.lease.rentAmount, u.lease.currency)} a month, {dateLabel(u.lease.startDate)} to {dateLabel(u.lease.endDate)}
-                      {u.lease.noticeGivenOn ? `, notice given ${dateLabel(u.lease.noticeGivenOn)}` : ""}
-                    </span>
-                  </p>
-                ) : (
-                  <p className="mt-1 text-sm text-text-muted">No current lease</p>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {u.lease ? (
-                  <Button size="sm" onClick={() => recordPayment(u.lease!._id)} className="gap-1">
-                    <Receipt className="h-4 w-4" />
-                    Record payment
-                  </Button>
-                ) : (
-                  p.canEdit && (
-                    <Link href={`/app/stay/leases/new?unitId=${u._id}`}>
-                      <Button size="sm">Let this unit</Button>
-                    </Link>
-                  )
-                )}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setOpenUnit(openUnit === u._id ? null : u._id)}
-                  aria-expanded={openUnit === u._id}
-                >
-                  {openUnit === u._id ? "Hide repairs and inspections" : "Repairs and inspections"}
+          <Section
+            title="Landlord"
+            actions={
+              p.canEdit && p.landlord ? (
+                <Button size="sm" variant="secondary" onClick={() => setModal("landlord")}>
+                  <Pencil className="h-4 w-4" />
+                  Edit details
                 </Button>
-                {p.canEdit && (
-                  <Button size="sm" variant="secondary" onClick={() => setEditUnit(u)} aria-label={`Edit ${u.label}`}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                )}
+              ) : undefined
+            }
+          >
+            {p.landlord ? (
+              <>
+              <div className="mb-3">
+                <PortalAccess contactId={p.landlord._id} kind="landlord" canManage={p.canEdit} />
               </div>
-              {openUnit === u._id && (
-                <div className="grid w-full gap-4 sm:basis-full lg:grid-cols-2">
-                  <UnitMaintenance unitId={u._id} />
-                  <UnitInspections unitId={u._id} />
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      </Section>
+              <Facts
+                items={[
+                  { label: "Name", value: p.landlord.name },
+                  { label: "Phone", value: p.landlord.phone ? <a href={`tel:${p.landlord.phone}`}>{p.landlord.phone}</a> : "" },
+                  { label: "Email", value: p.landlord.email ? <a href={`mailto:${p.landlord.email}`}>{p.landlord.email}</a> : "" },
+                  { label: p.landlord.entityKind === "company" ? "Company number" : "ID number", value: p.landlord.idNumber },
+                  {
+                    label: "Bank",
+                    value: [p.landlord.bankDetails.bankName, p.landlord.bankDetails.branch].filter(Boolean).join(", "),
+                  },
+                  {
+                    label: "Account",
+                    value: [p.landlord.bankDetails.accountName, p.landlord.bankDetails.accountNumber].filter(Boolean).join(", "),
+                  },
+                ]}
+              />
+              </>
+            ) : (
+              <p className="text-sm text-text-muted">Landlord record not found.</p>
+            )}
+          </Section>
 
-      {p.pastLeases.length > 0 && (
-        <Section title="Past leases">
-          <ul className="divide-y divide-border text-sm">
-            {p.pastLeases.map((l) => (
-              <li key={l._id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <Link href={`/app/stay/leases/${l._id}`} className="hover:underline">
-                  <span className="font-medium">{l.tenantName}</span>
-                  <span className="text-text-muted">
-                    {" "}
-                    {l.unitLabel}, {dateLabel(l.startDate)} to {dateLabel(l.endDate)}
-                  </span>
-                </Link>
-                <LeaseStatusBadge status={l.status} />
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
-
-      <Section
-        title="Expenses"
-        actions={
-          p.canEdit ? (
-            <Button size="sm" variant="secondary" onClick={() => setModal("expense")}>
-              <Plus className="h-4 w-4" />
-              Add expense
-            </Button>
-          ) : undefined
-        }
-      >
-        {p.expenses.length === 0 ? (
-          <p className="text-sm text-text-muted">No expenses recorded. Repair costs from maintenance requests appear here too.</p>
-        ) : (
-          <ul className="divide-y divide-border text-sm">
-            {p.expenses.map((e) => (
-              <li key={e._id} className="flex items-start justify-between gap-3 py-2">
-                <div className="min-w-0">
-                  <p className="font-medium">{e.description}</p>
-                  <p className="text-xs text-text-muted">
-                    {dateLabel(e.date)}
-                    {e.supplier ? `, ${e.supplier}` : ""}
-                    {e.fromMaintenance ? ", from a maintenance request" : ""}
-                  </p>
-                </div>
-                <div className="shrink-0 text-right">
-                  <p>{money(e.amount, e.currency)}</p>
-                  {e.rechargeToLandlord && e.landlordHold === "pending" ? (
-                    <Badge variant="warning" className="mt-1 px-2 py-0.5">
-                      Waiting for landlord approval
-                    </Badge>
-                  ) : e.rechargeToLandlord && e.landlordHold === "declined" ? (
-                    <span className="text-xs text-text-muted">Declined by landlord, not charged</span>
-                  ) : e.rechargeToLandlord ? (
-                    <Badge variant="info" className="mt-1 px-2 py-0.5">
-                      On landlord statement
-                    </Badge>
-                  ) : (
-                    <span className="text-xs text-text-muted">Agency cost</span>
+          <Section
+            title={`Units (${p.units.length})`}
+            actions={
+              p.canEdit ? (
+                <Button size="sm" variant="secondary" onClick={() => setModal("unit")}>
+                  <Plus className="h-4 w-4" />
+                  Add unit
+                </Button>
+              ) : undefined
+            }
+          >
+            <ul className="divide-y divide-border">
+              {p.units.map((u) => (
+                <li key={u._id} className="flex flex-col gap-3 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{u.label}</span>
+                      <UnitStatusBadge status={u.status} />
+                      {u.bedrooms !== null && <span className="text-xs text-text-muted">{u.bedrooms} bed</span>}
+                    </div>
+                    {u.lease ? (
+                      <p className="mt-1 text-sm">
+                        <Link href={`/app/stay/leases/${u.lease._id}`} className="font-medium text-primary-ink hover:underline">
+                          {u.lease.tenantName}
+                        </Link>
+                        <span className="text-text-muted">
+                          {" "}
+                          {money(u.lease.rentAmount, u.lease.currency)} a month, {dateLabel(u.lease.startDate)} to {dateLabel(u.lease.endDate)}
+                          {u.lease.noticeGivenOn ? `, notice given ${dateLabel(u.lease.noticeGivenOn)}` : ""}
+                        </span>
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-sm text-text-muted">No current lease</p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {u.lease ? (
+                      <Button size="sm" onClick={() => recordPayment(u.lease!._id)} className="gap-1">
+                        <Receipt className="h-4 w-4" />
+                        Record payment
+                      </Button>
+                    ) : (
+                      p.canEdit && (
+                        <Link href={`/app/stay/leases/new?unitId=${u._id}`}>
+                          <Button size="sm">Let this unit</Button>
+                        </Link>
+                      )
+                    )}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setOpenUnit(openUnit === u._id ? null : u._id)}
+                      aria-expanded={openUnit === u._id}
+                    >
+                      {openUnit === u._id ? "Hide repairs and inspections" : "Repairs and inspections"}
+                    </Button>
+                    {p.canEdit && (
+                      <Button size="sm" variant="secondary" onClick={() => setEditUnit(u)} aria-label={`Edit ${u.label}`}>
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                  {openUnit === u._id && (
+                    <div className="grid w-full gap-4 sm:basis-full lg:grid-cols-2">
+                      <UnitMaintenance unitId={u._id} />
+                      <UnitInspections unitId={u._id} />
+                    </div>
                   )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
+                </li>
+              ))}
+            </ul>
+          </Section>
 
-      <StayDocuments stayPropertyId={p._id} />
+          {p.pastLeases.length > 0 && (
+            <Section title="Past leases">
+              <ul className="divide-y divide-border text-sm">
+                {p.pastLeases.map((l) => (
+                  <li key={l._id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                    <Link href={`/app/stay/leases/${l._id}`} className="hover:underline">
+                      <span className="font-medium">{l.tenantName}</span>
+                      <span className="text-text-muted">
+                        {" "}
+                        {l.unitLabel}, {dateLabel(l.startDate)} to {dateLabel(l.endDate)}
+                      </span>
+                    </Link>
+                    <LeaseStatusBadge status={l.status} />
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+
+          <Section
+            title="Expenses"
+            actions={
+              p.canEdit ? (
+                <Button size="sm" variant="secondary" onClick={() => setModal("expense")}>
+                  <Plus className="h-4 w-4" />
+                  Add expense
+                </Button>
+              ) : undefined
+            }
+          >
+            {p.expenses.length === 0 ? (
+              <p className="text-sm text-text-muted">No expenses recorded. Repair costs from maintenance requests appear here too.</p>
+            ) : (
+              <ul className="divide-y divide-border text-sm">
+                {p.expenses.map((e) => (
+                  <li key={e._id} className="flex items-start justify-between gap-3 py-2">
+                    <div className="min-w-0">
+                      <p className="font-medium">{e.description}</p>
+                      <p className="text-xs text-text-muted">
+                        {dateLabel(e.date)}
+                        {e.supplier ? `, ${e.supplier}` : ""}
+                        {e.fromMaintenance ? ", from a maintenance request" : ""}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p>{money(e.amount, e.currency)}</p>
+                      {e.rechargeToLandlord && e.landlordHold === "pending" ? (
+                        <Badge variant="warning" className="mt-1 px-2 py-0.5">
+                          Waiting for landlord approval
+                        </Badge>
+                      ) : e.rechargeToLandlord && e.landlordHold === "declined" ? (
+                        <span className="text-xs text-text-muted">Declined by landlord, not charged</span>
+                      ) : e.rechargeToLandlord ? (
+                        <Badge variant="info" className="mt-1 px-2 py-0.5">
+                          On landlord statement
+                        </Badge>
+                      ) : (
+                        <span className="text-xs text-text-muted">Agency cost</span>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+
+          <StayDocuments stayPropertyId={p._id} />
+        </>
+      )}
 
       {modal === "landlord" && p.landlord && <LandlordModal landlord={p.landlord} onClose={close} />}
       {modal === "agreement" && <AgreementModal p={p} onClose={close} />}

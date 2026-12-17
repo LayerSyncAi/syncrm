@@ -9,7 +9,7 @@ type Agency = { name: string; address?: string; phone?: string; email?: string; 
 const GREEN: [number, number, number] = [5, 150, 105];
 const GREY = 110;
 
-async function loadImage(url?: string | null): Promise<{ data: string; format: "PNG" | "JPEG"; w: number; h: number } | null> {
+export async function loadImage(url?: string | null): Promise<{ data: string; format: "PNG" | "JPEG"; w: number; h: number } | null> {
   if (!url) return null;
   try {
     const res = await fetch(url);
@@ -44,9 +44,19 @@ export type TenantStatementData = {
     currency: StayCurrency;
     balance: number;
     lines: Array<{ date: string; description: string; debit: number; credit: number; balance: number }>;
+    /** Set when the statement covers one period rather than the whole lease. */
+    period?: { broughtForward: number; charged: number; paid: number; closing: number };
   }>;
   asOf: string;
+  /** The period chosen on the tenant page; absent for the whole lease. */
+  period?: { title: string; from: string; to: string };
 };
+
+/** "261217_Statement_Jane_Doe" or, for a period, "..._2026-12-01_to_2026-12-31". */
+export function statementFileName(tenantName: string, period?: { from: string; to: string }): string {
+  const base = `${datePrefix()}Statement_${fileSafe(tenantName)}`;
+  return period ? `${base}_${period.from}_to_${period.to}` : base;
+}
 
 export async function downloadTenantStatementPdf(st: TenantStatementData, logoUrl?: string | null): Promise<void> {
   const { jsPDF } = await import("jspdf");
@@ -87,7 +97,7 @@ export async function downloadTenantStatementPdf(st: TenantStatementData, logoUr
   doc.text("Tenant statement", margin, y);
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
-  doc.text(`As at ${dateLabel(st.asOf)}`, pageW - margin, y, { align: "right" });
+  doc.text(st.period ? st.period.title : `As at ${dateLabel(st.asOf)}`, pageW - margin, y, { align: "right" });
   y += 20;
   doc.setFontSize(10);
   doc.text(st.tenant.name, margin, y);
@@ -116,18 +126,31 @@ export async function downloadTenantStatementPdf(st: TenantStatementData, logoUr
     doc.text(`${dateLabel(a.startDate)} to ${dateLabel(a.endDate)}, ${a.status}`, margin, y + 13);
     doc.setTextColor(0);
     y += 20;
+    const p = st.period && a.period ? a.period : null;
+    const rows = a.lines.map((l) => [
+      dateLabel(l.date),
+      l.description,
+      l.debit ? money(l.debit, a.currency) : "",
+      l.credit ? money(l.credit, a.currency) : "",
+      money(l.balance, a.currency),
+    ]);
+    const body = p
+      ? [
+          [dateLabel(st.period!.from), "Balance brought forward", "", "", money(p.broughtForward, a.currency)],
+          ...(rows.length ? rows : [["", "No charges or payments in this period", "", "", ""]]),
+          ["", "Totals for the period", money(p.charged, a.currency), money(p.paid, a.currency), ""],
+        ]
+      : rows.length
+        ? rows
+        : [["", "No charges or payments yet", "", "", ""]];
     autoTable(doc, {
       startY: y,
       head: [["Date", "Details", "Charged", "Paid", "Balance"]],
-      body: a.lines.length
-        ? a.lines.map((l) => [
-            dateLabel(l.date),
-            l.description,
-            l.debit ? money(l.debit, a.currency) : "",
-            l.credit ? money(l.credit, a.currency) : "",
-            money(l.balance, a.currency),
-          ])
-        : [["", "No charges or payments yet", "", "", ""]],
+      body,
+      didParseCell: (data) => {
+        if (!p || data.section !== "body") return;
+        if (data.row.index === 0 || data.row.index === body.length - 1) data.cell.styles.fontStyle = "bold";
+      },
       styles: { fontSize: 8 },
       headStyles: { fillColor: GREEN },
       columnStyles: { 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" } },
@@ -136,10 +159,12 @@ export async function downloadTenantStatementPdf(st: TenantStatementData, logoUr
     y = after() + 14;
     doc.setFont("helvetica", "bold");
     doc.setFontSize(10);
-    doc.text(`${a.balance < 0 ? "In credit" : "Balance due"}: ${money(Math.abs(a.balance), a.currency)}`, pageW - margin, y, { align: "right" });
+    const closing = p ? p.closing : a.balance;
+    const at = p ? ` at ${dateLabel(st.period!.to)}` : "";
+    doc.text(`${closing < 0 ? "In credit" : "Balance due"}${at}: ${money(Math.abs(closing), a.currency)}`, pageW - margin, y, { align: "right" });
     doc.setFont("helvetica", "normal");
     y += 28;
   }
 
-  doc.save(`${datePrefix()}Statement_${fileSafe(st.tenant.name)}.pdf`);
+  doc.save(`${statementFileName(st.tenant.name, st.period)}.pdf`);
 }

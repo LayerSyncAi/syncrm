@@ -10,9 +10,21 @@ export type StatementLineView = {
   balance: number;
 };
 
-/** Running statement: charges, payments and balance (BRD ST-26). */
-export function StatementTable({ lines, currency }: { lines: StatementLineView[]; currency: StayCurrency }) {
-  if (!lines.length) {
+/**
+ * Running statement: charges, payments and balance (BRD ST-26). With
+ * `broughtForward`, the table is one period of the account and opens with the
+ * balance carried in from before it.
+ */
+export function StatementTable({
+  lines,
+  currency,
+  broughtForward,
+}: {
+  lines: StatementLineView[];
+  currency: StayCurrency;
+  broughtForward?: { date: string; balance: number };
+}) {
+  if (!lines.length && !broughtForward) {
     return <p className="text-sm text-text-muted">No charges or payments yet.</p>;
   }
   return (
@@ -29,6 +41,22 @@ export function StatementTable({ lines, currency }: { lines: StatementLineView[]
             </tr>
           </thead>
           <tbody>
+            {broughtForward && (
+              <tr className="border-b border-border/60 text-text-muted">
+                <td className="py-2 pr-3 whitespace-nowrap">{dateLabel(broughtForward.date)}</td>
+                <td className="py-2 pr-3">Balance brought forward</td>
+                <td className="py-2 pr-3" />
+                <td className="py-2 pr-3" />
+                <td className="py-2 text-right font-medium whitespace-nowrap">{money(broughtForward.balance, currency)}</td>
+              </tr>
+            )}
+            {broughtForward && !lines.length && (
+              <tr>
+                <td colSpan={5} className="py-3 text-center text-sm text-text-muted">
+                  No charges or payments in this period.
+                </td>
+              </tr>
+            )}
             {lines.map((l, i) => (
               <tr key={i} className="border-b border-border/60">
                 <td className="py-2 pr-3 whitespace-nowrap">{dateLabel(l.date)}</td>
@@ -59,6 +87,15 @@ export function StatementTable({ lines, currency }: { lines: StatementLineView[]
               </div>
             </li>
           ))}
+        {broughtForward && (
+          <li className="flex items-start justify-between gap-3 pb-2 text-sm text-text-muted">
+            <div className="min-w-0">
+              <p>Balance brought forward</p>
+              <p className="text-xs">{dateLabel(broughtForward.date)}</p>
+            </div>
+            <p className="text-right">{money(broughtForward.balance, currency)}</p>
+          </li>
+        )}
       </ul>
     </>
   );
