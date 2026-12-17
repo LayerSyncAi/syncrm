@@ -19,7 +19,10 @@ export const notifyStatus = v.union(
   v.literal("sent"),
   v.literal("failed"),
   // No provider configured: written to the server log only (development).
-  v.literal("logged")
+  v.literal("logged"),
+  // Sent, then Resend's delivery webhook said it bounced or was marked spam.
+  v.literal("bounced"),
+  v.literal("complained")
 );
 
 export const notifyTables = {

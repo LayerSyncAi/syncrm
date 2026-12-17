@@ -30,6 +30,8 @@ const DELIVERY: Record<string, string> = {
   sent: "Sent",
   failed: "Failed",
   not_sent: "Not sent (email is not set up)",
+  bounced: "Bounced",
+  complained: "Marked as spam",
 };
 
 function timeLabel(at: number): string {
@@ -104,7 +106,7 @@ function DeliveryLog({ inv }: { inv: InvoiceData }) {
               <span>
                 {timeLabel(d.at)} to {d.to}
               </span>
-              <Badge variant={d.status === "sent" ? "success" : d.status === "failed" ? "danger" : "neutral"}>{DELIVERY[d.status]}</Badge>
+              <Badge variant={d.status === "sent" ? "success" : d.status === "not_sent" ? "neutral" : "danger"}>{DELIVERY[d.status]}</Badge>
               {d.error && <span className="w-full text-xs text-[var(--status-danger-fg)]">{d.error}</span>}
             </li>
           ))}

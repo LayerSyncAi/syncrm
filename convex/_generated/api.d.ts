@@ -76,6 +76,7 @@ import type * as lib_notify from "../lib/notify.js";
 import type * as lib_onboardingRules from "../lib/onboardingRules.js";
 import type * as lib_orgDefaults from "../lib/orgDefaults.js";
 import type * as lib_plans from "../lib/plans.js";
+import type * as lib_resendWebhook from "../lib/resendWebhook.js";
 import type * as lib_secretBox from "../lib/secretBox.js";
 import type * as lib_signInErrors from "../lib/signInErrors.js";
 import type * as lib_siteUrl from "../lib/siteUrl.js";
@@ -243,6 +244,7 @@ declare const fullApi: ApiFromModules<{
   "lib/onboardingRules": typeof lib_onboardingRules;
   "lib/orgDefaults": typeof lib_orgDefaults;
   "lib/plans": typeof lib_plans;
+  "lib/resendWebhook": typeof lib_resendWebhook;
   "lib/secretBox": typeof lib_secretBox;
   "lib/signInErrors": typeof lib_signInErrors;
   "lib/siteUrl": typeof lib_siteUrl;

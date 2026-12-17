@@ -35,7 +35,7 @@ export const MAX_UPCOMING_DAYS = 62;
 /** Invoices raised per "send now" call; the page sends bigger batches in parts. */
 export const SEND_BATCH = 100;
 
-export type InvoiceDelivery = { at: number; to: string; status: "sent" | "failed" | "not_sent"; error?: string };
+export type InvoiceDelivery = { at: number; to: string; status: "sent" | "failed" | "not_sent" | "bounced" | "complained"; error?: string };
 
 /** Everything one invoice shows, for the screen and the PDF. */
 export async function invoiceData(ctx: Ctx, charge: Doc<"stayCharges">, lease: Doc<"stayLeases">, org: Doc<"organizations">) {

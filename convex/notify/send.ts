@@ -158,6 +158,10 @@ export const markResult = internalMutation({
     error: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const m = await ctx.db.get(args.messageId);
+    if (!m) return;
+    // Resend's webhook may already have said it bounced: keep that.
+    if (m.status === "bounced" || m.status === "complained") return;
     await ctx.db.patch(args.messageId, { status: args.status, error: args.error, sentAt: Date.now() });
   },
 });
