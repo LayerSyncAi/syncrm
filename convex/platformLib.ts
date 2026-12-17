@@ -30,6 +30,7 @@ export const PURGE_TABLE_ORDER = [
   "devStandEvents",
   "devStandInterests",
   "devAgentCommissions",
+  "devSaleRequests",
   "devPayments",
   "devStands",
   "finLines",

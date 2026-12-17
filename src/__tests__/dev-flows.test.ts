@@ -619,3 +619,93 @@ describe("Agent commission and SyncFinance", () => {
     await expect(t.mutation(crm.markAgentCommissionsPaid, { ids: [row._id] })).rejects.toThrow(/director or accounts/);
   });
 });
+
+describe("Approval when an agent changes the plan's numbers (1.2)", () => {
+  beforeEach(() => setup());
+
+  const rows = () => [
+    { dueDate: today(), amount: 2_000, label: "Deposit", kind: "plan" },
+    { dueDate: addDays(today(), 30), amount: 10_000, label: "Instalment 1", kind: "plan" },
+    { dueDate: addDays(today(), 60), amount: 10_000, label: "Instalment 2", kind: "plan" },
+  ];
+
+  it("holds the stand, tells the managers, and approving sells it as asked for the agent", async () => {
+    const s = await stand("1");
+    t.as(agentA);
+    const requestId = await t.mutation<Id>(inventory.requestSaleApproval, { standId: s._id, buyerName: "Tendai Moyo", planId: plan, schedule: rows(), note: "Buyer gets a bonus in March" });
+    const req = (await t.db.get(requestId))!;
+    expect(req.status).toBe("pending");
+    expect(req.changes.join(" ")).toMatch(/typed by hand/);
+    expect(req.requestedPrice).toBe(22_000);
+    expect(req.standardPrice).toBe(22_000);
+    const held = await stand("1");
+    expect(held.status).toBe("reserved");
+    expect(held.reservedFor.agentUserId).toBe(agentA);
+    expect(t.db.all("finStands")).toHaveLength(0);
+    expect(alerts(director, "dev_sale_approval")).toHaveLength(1);
+    expect(alerts(agentB, "dev_sale_approval")).toHaveLength(0);
+
+    // The agent cannot approve their own, and cannot ask twice.
+    await expect(t.mutation(inventory.approveSaleRequest, { requestId })).rejects.toThrow(/cannot change sales/);
+    await expect(t.mutation(inventory.requestSaleApproval, { standId: s._id, buyerName: "Tendai Moyo", planId: plan, schedule: rows() })).rejects.toThrow(/already has a sale waiting/);
+
+    // Agents see their own; managers see all.
+    t.as(agentB);
+    expect((await t.query<{ rows: Row[] }>(inventory.saleRequests, {})).rows).toHaveLength(0);
+    t.as(director);
+    expect((await t.query<{ rows: Row[] }>(inventory.saleRequests, {})).rows).toHaveLength(1);
+
+    const saleId = await t.mutation<Id>(inventory.approveSaleRequest, { requestId });
+    const sale = (await t.db.get(saleId))!;
+    expect(sale.agentUserId).toBe(agentA);
+    expect(sale.schedule.map((r: Row) => r.amount)).toEqual([2_000, 10_000, 10_000]);
+    expect((await stand("1")).status).toBe("sold");
+    expect((await t.db.get(requestId))!.status).toBe("approved");
+    expect(alerts(agentA, "dev_sale_approved")).toHaveLength(1);
+    await expect(t.mutation(inventory.approveSaleRequest, { requestId })).rejects.toThrow(/already been dealt with/);
+  });
+
+  it("declining keeps the hold, and the agent can still sell on the plan", async () => {
+    const s = await stand("2");
+    t.as(agentA);
+    const requestId = await t.mutation<Id>(inventory.requestSaleApproval, { standId: s._id, buyerName: "Rudo", planId: plan, planOptions: { start: addDays(today(), 90), firstDue: addDays(today(), 120) } });
+    expect((await t.db.get(requestId))!.changes.join(" ")).toMatch(/more than a month/);
+    t.as(director);
+    await t.mutation(inventory.declineSaleRequest, { requestId, note: "Deposit must be this month" });
+    expect((await t.db.get(requestId))!.status).toBe("declined");
+    expect((await stand("2")).status).toBe("reserved");
+    expect(alerts(agentA, "dev_sale_declined")[0].body).toMatch(/Deposit must be this month/);
+    t.as(agentA);
+    await t.mutation(inventory.sell, { standId: s._id, buyerName: "Rudo", planId: plan, planOptions: { start: today(), firstDue: addDays(today(), 30) } });
+    expect((await stand("2")).status).toBe("sold");
+  });
+
+  it("refuses a request for the plan's own terms, from a manager, or on another agent's hold", async () => {
+    const s = await stand("3");
+    t.as(agentA);
+    await expect(
+      t.mutation(inventory.requestSaleApproval, { standId: s._id, buyerName: "X", planId: plan, planOptions: { start: today(), firstDue: addDays(today(), 30) } })
+    ).rejects.toThrow(/plan's own terms/);
+    t.as(director);
+    await expect(t.mutation(inventory.requestSaleApproval, { standId: s._id, buyerName: "X", planId: plan, schedule: rows() })).rejects.toThrow(/yourself/);
+    t.as(agentB);
+    await t.mutation(inventory.reserve, { standId: s._id, name: "Ben's buyer" });
+    t.as(agentA);
+    await expect(t.mutation(inventory.requestSaleApproval, { standId: s._id, buyerName: "X", planId: plan, schedule: rows() })).rejects.toThrow(/another agent's buyer/);
+    expect(t.db.all("devSaleRequests")).toHaveLength(0);
+  });
+
+  it("a request falls away when the hold is released or the stand is sold another way", async () => {
+    t.as(agentA);
+    const r1 = await t.mutation<Id>(inventory.requestSaleApproval, { standId: (await stand("4"))._id, buyerName: "A", planId: plan, schedule: rows() });
+    await t.mutation(inventory.release, { standId: (await stand("4"))._id });
+    expect((await t.db.get(r1))!.status).toBe("closed");
+    expect((await stand("4")).status).toBe("available");
+
+    const r2 = await t.mutation<Id>(inventory.requestSaleApproval, { standId: (await stand("5"))._id, buyerName: "B", planId: plan, schedule: rows() });
+    t.as(director);
+    await t.mutation(inventory.sell, { standId: (await stand("5"))._id, buyerName: "B", planId: plan, planOptions: { start: today(), firstDue: addDays(today(), 30) } });
+    expect((await t.db.get(r2))!.status).toBe("closed");
+    await expect(t.mutation(inventory.approveSaleRequest, { requestId: r2 })).rejects.toThrow(/already been dealt with/);
+  });
+});

@@ -15,6 +15,7 @@ import { SuggestionCard } from "@/components/ui/suggestion-card";
 import { DevelopmentModal } from "@/components/sales/modals";
 import { ModuleHint } from "@/components/sales/shared";
 import { DevelopmentCard } from "@/components/dev/development-card";
+import { SaleApprovals } from "@/components/dev/approvals";
 
 export default function DevDashboardPage() {
   const router = useRouter();
@@ -114,6 +115,8 @@ export default function DevDashboardPage() {
           href="/app/dev/buyers"
         />
       </div>
+
+      <SaleApprovals />
 
       {late > 0 && hub?.canNotify && (
         <SuggestionCard

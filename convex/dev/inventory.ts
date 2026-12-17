@@ -31,7 +31,8 @@ import {
   type StandType,
 } from "./lib";
 import { capitalOf, generateSchedule, type PlanTerms } from "./planLib";
-import { orgModules } from "../lib/modules";
+import { hasEstateRole, orgModules } from "../lib/modules";
+import { notifyUsers } from "../lib/notify";
 
 async function getInventoryStand(ctx: Parameters<typeof todayForOrg>[0], orgId: Id<"organizations">, id: Id<"devStands">) {
   const s = await ctx.db.get(id);
@@ -68,6 +69,12 @@ export const list = query({
       interestCount.set(i.standId, (interestCount.get(i.standId) ?? 0) + 1);
       if (access.canManage || (i.agentUserId ?? i.createdByUserId) === access.user._id) interested.set(i.standId, [...(interested.get(i.standId) ?? []), i.name]);
     }
+    // Sales waiting for approval of other terms (1.2), by stand.
+    const waiting = new Map(
+      (await ctx.db.query("devSaleRequests").withIndex("by_org_status", (q) => q.eq("orgId", access.orgId).eq("status", "pending")).collect())
+        .filter((r) => r.developmentId === dev._id)
+        .map((r) => [r.standId as string, r])
+    );
     const confirmedBy = dev.availabilityConfirmedByUserId ? users.get(dev.availabilityConfirmedByUserId) : undefined;
     return {
       development: {
@@ -126,6 +133,10 @@ export const list = query({
             interested: interested.get(s._id) ?? [],
             interestedCount: interestCount.get(s._id) ?? 0,
             notes: s.notes ?? "",
+            // A sale on other terms waiting for a manager: who sees what follows the hold.
+            approval: waiting.has(s._id)
+              ? { requestId: waiting.get(s._id)!._id, mine: waiting.get(s._id)!.requestedByUserId === access.user._id, visible: access.canManage || waiting.get(s._id)!.requestedByUserId === access.user._id }
+              : null,
             sale:
               sale && visible
                 ? { _id: sale._id, buyerName: sale.buyerName, paidToDate: sale.paidToDate, balance: sale.balance, overdue: sale.overdue, status: sale.status }
@@ -326,6 +337,10 @@ export const release = mutation({
     // The person who reserved it, or anyone who manages sales.
     if (!access.canManage && s.reservedFor?.byUserId !== access.user._id) throw new ConvexError("Only the person who reserved it or a sales manager can release it");
     await ctx.db.patch(s._id, { status: "available", reservedFor: undefined, updatedAt: Date.now() });
+    // A sale waiting for approval on this hold falls away with it.
+    for (const r of await ctx.db.query("devSaleRequests").withIndex("by_stand", (q) => q.eq("standId", s._id)).collect()) {
+      if (r.status === "pending") await ctx.db.patch(r._id, { status: "closed", decisionNote: "The stand was released", decidedAt: Date.now() });
+    }
     await logStandEvent(ctx, access.user, s, "released", { from: "reserved", to: "available", note: s.reservedFor ? `Was for ${s.reservedFor.name}` : undefined });
     await onStandReleased(ctx, access.orgId, s.reservedFor?.leadId);
     await notifyStandChange(ctx, s, "available");
@@ -367,6 +382,151 @@ async function pickAgent(ctx: MutationCtx, access: SalesAccess, agentUserId: Id<
 
 const rowArg = v.object({ dueDate: v.string(), amount: v.number(), label: v.string(), kind: v.optional(v.union(v.literal("plan"), v.literal("fee"))), interest: v.optional(v.number()) });
 
+const planOptionsArg = v.object({ start: v.string(), firstDue: v.string(), months: v.optional(v.number()), payInFull: v.optional(v.boolean()) });
+const evenPlanArg = v.object({ deposit: v.number(), depositDue: v.string(), count: v.number(), firstDue: v.string() });
+
+const sellArgs = {
+  standId: v.id("devStands"),
+  buyerContactId: v.optional(v.id("contacts")),
+  buyerName: v.string(),
+  buyerEmail: v.optional(v.string()),
+  buyerPhone: v.optional(v.string()),
+  agentUserId: v.optional(v.id("users")),
+  price: v.optional(v.number()),
+  planId: v.optional(v.id("devPlans")),
+  planOptions: v.optional(planOptionsArg),
+  // The SynCRM deal this sale closes, when opened from a Won deal (3.3).
+  leadId: v.optional(v.id("leads")),
+  plan: v.optional(evenPlanArg),
+  schedule: v.optional(v.array(rowArg)),
+};
+
+type SellArgs = {
+  standId: Id<"devStands">;
+  buyerContactId?: Id<"contacts">;
+  buyerName: string;
+  buyerEmail?: string;
+  buyerPhone?: string;
+  agentUserId?: Id<"users">;
+  price?: number;
+  planId?: Id<"devPlans">;
+  planOptions?: { start: string; firstDue: string; months?: number; payInFull?: boolean };
+  leadId?: Id<"leads">;
+  plan?: { deposit: number; depositDue: string; count: number; firstDue: string };
+  schedule?: Array<{ dueDate: string; amount: number; label: string; kind?: "plan" | "fee"; interest?: number }>;
+};
+
+/** A stand an agent (or anyone) may sell now: not sold, not someone else's, not another agent's hold. */
+function checkSellable(access: SalesAccess, s: Doc<"devStands">, today: string) {
+  const status = effectiveStatus(s, today);
+  if (status === "sold") throw new ConvexError(`Stand ${s.number} is already sold`);
+  if (isExternal(status)) throw new ConvexError(`Stand ${s.number} is ${STATUS_NAMES[status].toLowerCase()}`);
+  // An agent cannot sell a stand another agent has on hold.
+  if (!access.canManage && status === "reserved" && s.reservedFor && (s.reservedFor.agentUserId ?? s.reservedFor.byUserId) !== access.user._id) {
+    throw new ConvexError(`Stand ${s.number} is reserved for another agent's buyer`);
+  }
+}
+
+/**
+ * The plan and schedule a sale would have. `asManager` relaxes the limits
+ * agents sell within (term range, deposit within a month); the rows must
+ * still make sense.
+ */
+async function saleTerms(ctx: MutationCtx, orgId: Id<"organizations">, s: Doc<"devStands">, dev: Doc<"finDevelopments">, args: SellArgs, today: string, asManager: boolean) {
+  let terms: PlanTerms | undefined;
+  if (args.planId) {
+    const p = await ctx.db.get(args.planId);
+    if (!p || p.orgId !== orgId || p.archivedAt) throw new ConvexError("Payment plan not found");
+    if (p.developmentIds.length && !p.developmentIds.includes(dev._id)) throw new ConvexError(`${p.terms.name} is not offered on ${dev.name}`);
+    terms = p.terms;
+  }
+  let price = round2(args.price ?? s.price);
+  let rows: Array<{ dueDate: string; amount: number; label: string; kind?: "plan" | "fee"; interest?: number }>;
+  if (args.schedule) {
+    rows = args.schedule;
+    if (!rows.length) throw new ConvexError("Add at least one row");
+    if (rows.some((r) => !isValidDate(r.dueDate) || !(r.amount > 0))) throw new ConvexError("Each row needs a date and an amount");
+    if (terms) {
+      // Edited rows on a saved plan: the price is what the rows pay off.
+      price = capitalOf(rows);
+    }
+  } else if (terms) {
+    const o = args.planOptions ?? { start: today, firstDue: today };
+    const months = o.months ?? terms.months;
+    const lo = terms.monthsMin ?? terms.months;
+    const hi = terms.monthsMax ?? terms.months;
+    if (!Number.isInteger(months) || months < 0 || months > 360) throw new ConvexError("Months must be a whole number up to 360");
+    if (!asManager && (months < lo || months > hi)) {
+      throw new ConvexError(lo === hi ? `${terms.name} is for ${lo} months` : `${terms.name} is for ${lo} to ${hi} months`);
+    }
+    if (!isValidDate(o.start) || !isValidDate(o.firstDue)) throw new ConvexError("Pick the deposit and first payment dates");
+    checkPlanDates(o.start, o.firstDue, today, asManager);
+    const g = generateSchedule(price, terms, { start: o.start, firstDue: o.firstDue, months, payInFull: o.payInFull });
+    price = g.price;
+    rows = g.rows;
+  } else if (args.plan) {
+    if (!Number.isInteger(args.plan.count) || args.plan.count < 0 || args.plan.count > 360) throw new ConvexError("Monthly payments must be a whole number up to 360");
+    if (!isValidDate(args.plan.depositDue) || !isValidDate(args.plan.firstDue)) throw new ConvexError("Pick the deposit and first payment dates");
+    checkPlanDates(args.plan.depositDue, args.plan.firstDue, today, asManager);
+    rows = buildPlan(price, args.plan.deposit, args.plan.depositDue, args.plan.count, args.plan.firstDue).map((r) => ({ ...r, kind: "plan" as const }));
+  } else {
+    throw new ConvexError("Pick a payment plan");
+  }
+  return { terms, price, rows };
+}
+
+/** Make the sale. Shared by selling directly and by approving an agent's request. */
+async function sellStand(ctx: MutationCtx, access: SalesAccess, args: SellArgs, opts: { requestId?: Id<"devSaleRequests"> } = {}) {
+  const s = await getInventoryStand(ctx, access.orgId, args.standId);
+  const today = await todayForOrg(ctx, access.orgId);
+  checkSellable(access, s, today);
+  if (!access.canManage && (args.price !== undefined || args.schedule || args.plan || !args.planId)) {
+    throw new ConvexError("Agents sell on a saved payment plan at the stand's price. To change the numbers, send the sale for approval.");
+  }
+  const agentUserId = await pickAgent(ctx, access, args.agentUserId);
+  const dev = await getDevelopment(ctx, access.orgId, s.developmentId);
+  const { terms, price, rows } = await saleTerms(ctx, access.orgId, s, dev, args, today, access.canManage);
+  let leadId: Id<"leads"> | undefined;
+  let contactIdArg = args.buyerContactId;
+  if (args.leadId) {
+    const lead = await ctx.db.get(args.leadId);
+    if (!lead || lead.orgId !== access.orgId) throw new ConvexError("Deal not found");
+    if (!access.canManage && lead.ownerUserId !== access.user._id) throw new ConvexError("This deal is another agent's");
+    leadId = lead._id;
+    contactIdArg = contactIdArg ?? lead.contactId;
+  }
+  const buyerContactId = await upsertBuyer(ctx, access, { contactId: contactIdArg, name: args.buyerName, email: args.buyerEmail, phone: args.buyerPhone });
+  // The deal: the one named, the reservation's, or the buyer's open Stand
+  // deal, never one already closed on another stand (3.1, 3.3).
+  if (!leadId && s.reservedFor?.leadId && (!s.reservedFor.contactId || s.reservedFor.contactId === buyerContactId)) leadId = s.reservedFor.leadId;
+  leadId = await dealForSale(ctx, access, { leadId, contactId: buyerContactId, agentUserId, developmentId: s.developmentId });
+  const saleId = await insertStand(ctx, access, {
+    leadId,
+    developmentId: s.developmentId,
+    standNumber: s.number,
+    buyerContactId,
+    buyerName: args.buyerName,
+    buyerEmail: args.buyerEmail,
+    buyerPhone: args.buyerPhone,
+    price,
+    schedule: rows,
+    plan: terms,
+    planId: args.planId,
+    agentUserId,
+  });
+  // Any other request to sell this stand no longer applies.
+  for (const r of await ctx.db.query("devSaleRequests").withIndex("by_stand", (q) => q.eq("standId", s._id)).collect()) {
+    if (r.status === "pending" && r._id !== opts.requestId) await ctx.db.patch(r._id, { status: "closed", decisionNote: "The stand was sold", decidedAt: Date.now() });
+  }
+  await devAudit(ctx, access, {
+    action: "dev.sale_create",
+    description: `Stand ${s.number} sold to ${args.buyerName.trim()}${terms ? ` on ${terms.name}` : ""}${args.schedule && terms ? " (rows edited)" : ""}${opts.requestId ? " (approved terms)" : ""}`,
+    targetType: "finStand",
+    targetId: saleId,
+  });
+  return saleId;
+}
+
 /**
  * Sell a stand: the buyer (an existing contact or a new one) and the plan.
  *
@@ -376,113 +536,250 @@ const rowArg = v.object({ dueDate: v.string(), amount: v.number(), label: v.stri
  *  - A sales manager can also change the price and type the rows by hand
  *    ("Edit rows"); the rows must still pay off the price.
  *
- * Agents sell at the stand price on the plan as set up (5.1).
+ * Agents sell at the stand price on the plan as set up (5.1). To sell on
+ * other numbers they send the sale for approval (requestSaleApproval).
  */
 export const sell = mutation({
-  args: {
-    standId: v.id("devStands"),
-    buyerContactId: v.optional(v.id("contacts")),
-    buyerName: v.string(),
-    buyerEmail: v.optional(v.string()),
-    buyerPhone: v.optional(v.string()),
-    agentUserId: v.optional(v.id("users")),
-    price: v.optional(v.number()),
-    planId: v.optional(v.id("devPlans")),
-    planOptions: v.optional(v.object({ start: v.string(), firstDue: v.string(), months: v.optional(v.number()), payInFull: v.optional(v.boolean()) })),
-    // The SynCRM deal this sale closes, when opened from a Won deal (3.3).
-    leadId: v.optional(v.id("leads")),
-    plan: v.optional(v.object({ deposit: v.number(), depositDue: v.string(), count: v.number(), firstDue: v.string() })),
-    schedule: v.optional(v.array(rowArg)),
-  },
+  args: sellArgs,
   handler: async (ctx, args) => {
     const access = await requireSales(ctx);
-    const s = await getInventoryStand(ctx, access.orgId, args.standId);
-    const today = await todayForOrg(ctx, access.orgId);
-    const status = effectiveStatus(s, today);
-    if (status === "sold") throw new ConvexError(`Stand ${s.number} is already sold`);
-    if (isExternal(status)) throw new ConvexError(`Stand ${s.number} is ${STATUS_NAMES[status].toLowerCase()}`);
-    // An agent cannot sell a stand another agent has on hold.
-    if (!access.canManage && status === "reserved" && s.reservedFor && (s.reservedFor.agentUserId ?? s.reservedFor.byUserId) !== access.user._id) {
-      throw new ConvexError(`Stand ${s.number} is reserved for another agent's buyer`);
-    }
-    if (!access.canManage && (args.price !== undefined || args.schedule || args.plan || !args.planId)) {
-      throw new ConvexError("Agents sell on a saved payment plan at the stand's price. Ask a sales manager for other terms.");
-    }
-    const agentUserId = await pickAgent(ctx, access, args.agentUserId);
-    const dev = await getDevelopment(ctx, access.orgId, s.developmentId);
+    return sellStand(ctx, access, args);
+  },
+});
 
-    let terms: PlanTerms | undefined;
-    if (args.planId) {
-      const p = await ctx.db.get(args.planId);
-      if (!p || p.orgId !== access.orgId || p.archivedAt) throw new ConvexError("Payment plan not found");
-      if (p.developmentIds.length && !p.developmentIds.includes(dev._id)) throw new ConvexError(`${p.terms.name} is not offered on ${dev.name}`);
-      terms = p.terms;
+// ── 1.2 Approval when an agent changes the plan's numbers ────────────
+
+/** Directors, accounts and sales managers: who approves. */
+async function approvers(ctx: MutationCtx, orgId: Id<"organizations">): Promise<Id<"users">[]> {
+  const users = await ctx.db.query("users").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect();
+  return users
+    .filter((u) => u.isActive && ((u.role === "admin" && !u.agentMode) || hasEstateRole(u, "accounts") || hasEstateRole(u, "sales_manager")))
+    .map((u) => u._id);
+}
+
+/** What an agent's sale changes from the plan as set up, in words. Empty when nothing does. */
+function changesFrom(args: SellArgs, s: Doc<"devStands">, terms: PlanTerms | undefined, price: number, standardPrice: number, today: string, currency: Doc<"finDevelopments">["currency"]): string[] {
+  const out: string[] = [];
+  const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+  if (!args.planId) out.push("Not on a saved payment plan");
+  if (args.price !== undefined && round2(args.price) !== round2(s.price)) out.push(`Price ${formatAmount(args.price, currency)} instead of ${formatAmount(s.price, currency)}`);
+  if (args.schedule) out.push(`Payment rows typed by hand (${args.schedule.length} ${args.schedule.length === 1 ? "row" : "rows"})`);
+  if (args.schedule && terms && round2(price) !== round2(standardPrice)) out.push(`The rows pay off ${formatAmount(price, currency)} instead of ${formatAmount(standardPrice, currency)}`);
+  if (terms && args.planOptions && !args.schedule) {
+    const months = args.planOptions.months ?? terms.months;
+    const lo = terms.monthsMin ?? terms.months;
+    const hi = terms.monthsMax ?? terms.months;
+    if (months < lo || months > hi) out.push(`${months} months instead of ${lo === hi ? lo : `${lo} to ${hi}`}`);
+  }
+  const start = args.plan?.depositDue ?? (args.schedule ? undefined : args.planOptions?.start);
+  if (start && Math.abs(days(today, start)) > 31) out.push(`Deposit due ${start}, more than a month from today`);
+  return out;
+}
+
+/**
+ * An agent asks to sell on other numbers than the plan's: their own rows,
+ * another price, a longer term, a later deposit. The stand is held for the
+ * buyer while a manager looks, and the approvers are told.
+ */
+export const requestSaleApproval = mutation({
+  args: { ...sellArgs, note: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const access = await requireSales(ctx);
+    if (access.canManage) throw new ConvexError("You can sell on these terms yourself");
+    const { note, ...sale } = args;
+    const s = await getInventoryStand(ctx, access.orgId, sale.standId);
+    const today = await todayForOrg(ctx, access.orgId);
+    checkSellable(access, s, today);
+    if (sale.agentUserId && sale.agentUserId !== access.user._id) throw new ConvexError("You can only sell or reserve for yourself");
+    const buyerName = sale.buyerName.trim();
+    if (!buyerName) throw new ConvexError("Enter the buyer's name");
+    if (sale.leadId) {
+      const lead = await ctx.db.get(sale.leadId);
+      if (!lead || lead.orgId !== access.orgId || lead.ownerUserId !== access.user._id) throw new ConvexError("This deal is another agent's");
     }
-    let price = round2(args.price ?? s.price);
-    let rows: Array<{ dueDate: string; amount: number; label: string; kind?: "plan" | "fee"; interest?: number }>;
-    if (args.schedule) {
-      rows = args.schedule;
-      if (terms) {
-        // Edited rows on a saved plan: the price is what the rows pay off.
-        price = capitalOf(rows);
-      }
-    } else if (terms) {
-      const o = args.planOptions ?? { start: today, firstDue: today };
-      const months = o.months ?? terms.months;
-      const lo = terms.monthsMin ?? terms.months;
-      const hi = terms.monthsMax ?? terms.months;
-      if (!Number.isInteger(months) || months < 0 || months > 360) throw new ConvexError("Months must be a whole number up to 360");
-      if (!access.canManage && (months < lo || months > hi)) {
-        throw new ConvexError(lo === hi ? `${terms.name} is for ${lo} months` : `${terms.name} is for ${lo} to ${hi} months`);
-      }
-      if (!isValidDate(o.start) || !isValidDate(o.firstDue)) throw new ConvexError("Pick the deposit and first payment dates");
-      checkPlanDates(o.start, o.firstDue, today, access.canManage);
-      const g = generateSchedule(price, terms, { start: o.start, firstDue: o.firstDue, months, payInFull: o.payInFull });
-      price = g.price;
-      rows = g.rows;
-    } else if (args.plan) {
-      if (!Number.isInteger(args.plan.count) || args.plan.count < 0 || args.plan.count > 360) throw new ConvexError("Monthly payments must be a whole number up to 360");
-      if (!isValidDate(args.plan.depositDue) || !isValidDate(args.plan.firstDue)) throw new ConvexError("Pick the deposit and first payment dates");
-      checkPlanDates(args.plan.depositDue, args.plan.firstDue, today, access.canManage);
-      rows = buildPlan(price, args.plan.deposit, args.plan.depositDue, args.plan.count, args.plan.firstDue).map((r) => ({ ...r, kind: "plan" as const }));
-    } else {
-      throw new ConvexError("Pick a payment plan");
+    if (sale.buyerContactId) {
+      const c = await ctx.db.get(sale.buyerContactId);
+      if (!c || c.orgId !== access.orgId) throw new ConvexError("Contact not found");
     }
-    let leadId: Id<"leads"> | undefined;
-    let contactIdArg = args.buyerContactId;
-    if (args.leadId) {
-      const lead = await ctx.db.get(args.leadId);
-      if (!lead || lead.orgId !== access.orgId) throw new ConvexError("Deal not found");
-      if (!access.canManage && lead.ownerUserId !== access.user._id) throw new ConvexError("This deal is another agent's");
-      leadId = lead._id;
-      contactIdArg = contactIdArg ?? lead.contactId;
-    }
-    const buyerContactId = await upsertBuyer(ctx, access, { contactId: contactIdArg, name: args.buyerName, email: args.buyerEmail, phone: args.buyerPhone });
-    // The deal: the one named, the reservation's, or the buyer's open Stand
-    // deal, never one already closed on another stand (3.1, 3.3).
-    if (!leadId && s.reservedFor?.leadId && (!s.reservedFor.contactId || s.reservedFor.contactId === buyerContactId)) leadId = s.reservedFor.leadId;
-    leadId = await dealForSale(ctx, access, { leadId, contactId: buyerContactId, agentUserId, developmentId: s.developmentId });
-    const saleId = await insertStand(ctx, access, {
-      leadId,
-      developmentId: s.developmentId,
-      standNumber: s.number,
-      buyerContactId,
-      buyerName: args.buyerName,
-      buyerEmail: args.buyerEmail,
-      buyerPhone: args.buyerPhone,
-      price,
-      schedule: rows,
-      plan: terms,
-      planId: args.planId,
-      agentUserId,
+    const open = (await ctx.db.query("devSaleRequests").withIndex("by_stand", (q) => q.eq("standId", s._id)).collect()).find((r) => r.status === "pending");
+    if (open) throw new ConvexError(`Stand ${s.number} already has a sale waiting for approval`);
+    const dev = await getDevelopment(ctx, access.orgId, s.developmentId);
+    // The numbers must make sense even for a manager; only the agent limits are lifted.
+    const { terms, price } = await saleTerms(ctx, access.orgId, s, dev, sale, today, true);
+    const standard = terms ? generateSchedule(s.price, terms, { start: today, firstDue: today, months: terms.months }).price : s.price;
+    const changes = changesFrom(sale, s, terms, price, standard, today, dev.currency);
+    if (!changes.length) throw new ConvexError("These are the plan's own terms, so you can sell it now");
+    const requestId = await ctx.db.insert("devSaleRequests", {
+      orgId: access.orgId,
+      developmentId: dev._id,
+      standId: s._id,
+      requestedByUserId: access.user._id,
+      buyerContactId: sale.buyerContactId,
+      buyerName,
+      buyerEmail: sale.buyerEmail?.trim() || undefined,
+      buyerPhone: sale.buyerPhone?.trim() || undefined,
+      leadId: sale.leadId,
+      price: sale.price,
+      planId: sale.planId,
+      planOptions: sale.planOptions,
+      plan: sale.plan,
+      schedule: sale.schedule,
+      changes,
+      standardPrice: standard,
+      requestedPrice: price,
+      currency: dev.currency,
+      note: note?.trim() || undefined,
+      status: "pending",
+      createdAt: Date.now(),
     });
-    await devAudit(ctx, access, {
-      action: "dev.sale_create",
-      description: `Stand ${s.number} sold to ${args.buyerName.trim()}${terms ? ` on ${terms.name}` : ""}${args.schedule && terms ? " (rows edited)" : ""}`,
-      targetType: "finStand",
-      targetId: saleId,
+    // Hold the stand for the buyer while it waits.
+    if (effectiveStatus(s, today) === "available") {
+      await ctx.db.patch(s._id, {
+        status: "reserved",
+        reservedFor: { name: buyerName, phone: sale.buyerPhone?.trim() || undefined, byUserId: access.user._id, agentUserId: access.user._id, contactId: sale.buyerContactId, leadId: sale.leadId },
+        updatedAt: Date.now(),
+      });
+      await logStandEvent(ctx, access.user, s, "reserved", { from: "available", to: "reserved", note: `For ${buyerName}, waiting for approval of other terms` });
+    }
+    await notifyUsers(ctx, await approvers(ctx, access.orgId), {
+      orgId: access.orgId,
+      module: "dev",
+      kind: "dev_sale_approval",
+      title: `${userLabel(access.user)} asks to sell stand ${s.number} on other terms`,
+      body: `${buyerName}, ${dev.name}: ${changes.join("; ")}.`,
+      href: "/app/dev#approvals",
+    });
+    await devAudit(ctx, access, { action: "dev.sale_request", description: `Asked to sell stand ${s.number} to ${buyerName} on other terms: ${changes.join("; ")}`, targetType: "devSaleRequest", targetId: requestId });
+    return requestId;
+  },
+});
+
+async function pendingRequest(ctx: MutationCtx, orgId: Id<"organizations">, id: Id<"devSaleRequests">) {
+  const r = await ctx.db.get(id);
+  if (!r || r.orgId !== orgId) throw new ConvexError("Request not found");
+  if (r.status !== "pending") throw new ConvexError("This request has already been dealt with");
+  return r;
+}
+
+/** A manager approves: the sale is made exactly as the agent asked, for that agent. */
+export const approveSaleRequest = mutation({
+  args: { requestId: v.id("devSaleRequests"), note: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const access = await requireSales(ctx);
+    requireManage(access);
+    const r = await pendingRequest(ctx, access.orgId, args.requestId);
+    const saleId = await sellStand(
+      ctx,
+      access,
+      {
+        standId: r.standId,
+        buyerContactId: r.buyerContactId,
+        buyerName: r.buyerName,
+        buyerEmail: r.buyerEmail,
+        buyerPhone: r.buyerPhone,
+        agentUserId: r.requestedByUserId,
+        price: r.price,
+        planId: r.planId,
+        planOptions: r.planOptions,
+        leadId: r.leadId,
+        plan: r.plan,
+        schedule: r.schedule,
+      },
+      { requestId: r._id }
+    );
+    await ctx.db.patch(r._id, { status: "approved", decidedByUserId: access.user._id, decidedAt: Date.now(), decisionNote: args.note?.trim() || undefined, saleId });
+    const stand = await ctx.db.get(r.standId);
+    await notifyUsers(ctx, [r.requestedByUserId], {
+      orgId: access.orgId,
+      module: "dev",
+      kind: "dev_sale_approved",
+      title: `Stand ${stand?.number ?? ""} sold to ${r.buyerName} on your terms`,
+      body: `${userLabel(access.user)} approved it.${args.note?.trim() ? ` ${args.note.trim()}` : ""}`,
+      href: `/app/dev/buyers/${saleId}`,
     });
     return saleId;
+  },
+});
+
+/** A manager declines. The stand stays held for the buyer, on the plan's own terms. */
+export const declineSaleRequest = mutation({
+  args: { requestId: v.id("devSaleRequests"), note: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const access = await requireSales(ctx);
+    requireManage(access);
+    const r = await pendingRequest(ctx, access.orgId, args.requestId);
+    const note = args.note?.trim() || undefined;
+    await ctx.db.patch(r._id, { status: "declined", decidedByUserId: access.user._id, decidedAt: Date.now(), decisionNote: note });
+    const stand = await ctx.db.get(r.standId);
+    await notifyUsers(ctx, [r.requestedByUserId], {
+      orgId: access.orgId,
+      module: "dev",
+      kind: "dev_sale_declined",
+      title: `Other terms for stand ${stand?.number ?? ""} were declined`,
+      body: `${userLabel(access.user)} declined.${note ? ` ${note}` : ""} The stand is still held for ${r.buyerName}: sell it on the plan, or release it.`,
+      href: `/app/dev/developments/${r.developmentId}?stand=${r.standId}`,
+    });
+    await devAudit(ctx, access, { action: "dev.sale_request_declined", description: `Declined other terms for stand ${stand?.number ?? ""} (${r.buyerName})${note ? `: ${note}` : ""}`, targetType: "devSaleRequest", targetId: r._id });
+  },
+});
+
+/** The agent takes their request back. The hold stays until they release it. */
+export const withdrawSaleRequest = mutation({
+  args: { requestId: v.id("devSaleRequests") },
+  handler: async (ctx, args) => {
+    const access = await requireSales(ctx);
+    const r = await pendingRequest(ctx, access.orgId, args.requestId);
+    if (r.requestedByUserId !== access.user._id) throw new ConvexError("Only the agent who asked can withdraw it");
+    await ctx.db.patch(r._id, { status: "withdrawn", decidedAt: Date.now() });
+  },
+});
+
+/**
+ * Sales waiting for approval (managers see all; an agent sees their own),
+ * and the last few decided ones.
+ */
+export const saleRequests = query({
+  args: {},
+  handler: async (ctx) => {
+    let access: SalesAccess;
+    try {
+      access = await requireSales(ctx);
+    } catch {
+      return null;
+    }
+    const pending = access.canManage
+      ? await ctx.db.query("devSaleRequests").withIndex("by_org_status", (q) => q.eq("orgId", access.orgId).eq("status", "pending")).collect()
+      : (await ctx.db.query("devSaleRequests").withIndex("by_requester", (q) => q.eq("requestedByUserId", access.user._id)).collect()).filter((r) => r.status === "pending");
+    const recent = access.canManage
+      ? []
+      : (await ctx.db.query("devSaleRequests").withIndex("by_requester", (q) => q.eq("requestedByUserId", access.user._id)).order("desc").take(20)).filter((r) => r.status !== "pending").slice(0, 5);
+    const out = [];
+    for (const r of [...pending, ...recent]) {
+      if (r.orgId !== access.orgId) continue;
+      const [stand, dev, by, decider] = await Promise.all([ctx.db.get(r.standId), ctx.db.get(r.developmentId), ctx.db.get(r.requestedByUserId), r.decidedByUserId ? ctx.db.get(r.decidedByUserId) : null]);
+      out.push({
+        _id: r._id,
+        status: r.status,
+        createdAt: r.createdAt,
+        standId: r.standId,
+        standNumber: stand?.number ?? "",
+        developmentId: r.developmentId,
+        development: dev?.name ?? "",
+        agentName: userLabel(by),
+        mine: r.requestedByUserId === access.user._id,
+        buyerName: r.buyerName,
+        currency: r.currency,
+        standardPrice: r.standardPrice,
+        requestedPrice: r.requestedPrice,
+        changes: r.changes,
+        note: r.note ?? "",
+        rows: r.schedule ?? null,
+        decidedBy: decider ? userLabel(decider) : "",
+        decisionNote: r.decisionNote ?? "",
+        saleId: r.saleId ?? null,
+      });
+    }
+    return { canManage: access.canManage, rows: out.sort((a, b) => b.createdAt - a.createdAt) };
   },
 });
 

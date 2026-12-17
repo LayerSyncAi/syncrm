@@ -546,6 +546,14 @@ export function StandPanel({
     >
       <div className="space-y-4">
         <FormError message={error} />
+        {stand.approval?.visible && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--status-warning-bg)] p-3 text-sm text-[var(--status-warning-fg)]">
+            <span>{stand.approval.mine ? "Your sale on other terms is waiting for a manager's approval." : "An agent asked to sell this stand on other terms."}</span>
+            <Link href="/app/dev#approvals" className="font-medium underline">
+              {canManage ? "Review" : "See it"}
+            </Link>
+          </div>
+        )}
         {stand.status === "reserved" && stand.reservedFor && (
           <Facts
             items={[
@@ -776,6 +784,7 @@ function SellForm({
   onSold: (info: SoldInfo) => void;
 }) {
   const sell = useMutation(api.dev.inventory.sell);
+  const requestApproval = useMutation(api.dev.inventory.requestSaleApproval);
   const plans = useQuery(api.dev.plans.list, { developmentId: development._id });
   const people = useQuery(api.users.listForAssignment, canManage ? {} : "skip");
   const c = currency;
@@ -794,6 +803,7 @@ function SellForm({
   const [rows, setRows] = React.useState<EditRow[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [approvalNote, setApprovalNote] = React.useState("");
 
   // Start on the development's plan, or the first one offered.
   React.useEffect(() => {
@@ -836,6 +846,10 @@ function SellForm({
   const typedRows = rows.map((r) => ({ label: r.label, dueDate: r.dueDate, amount: parseAmount(r.amount), kind: r.kind, ...(r.interest ? { interest: r.interest } : {}) }));
   const typedCapital = capitalOf(typedRows);
   const salePrice = editRows ? (terms ? typedCapital : p) : generated?.price ?? p;
+  // An agent changing the plan's numbers (own rows, a deposit more than a
+  // month out) sends the sale to a manager instead of selling (1.2).
+  const daysOut = Math.abs(Math.round((Date.parse(`${depositDue}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000));
+  const needsApproval = !canManage && (editRows || (DATE_RE.test(depositDue) && daysOut > 31));
 
   const submit = async () => {
     setError(null);
@@ -849,6 +863,29 @@ function SellForm({
       return setError(planError ?? "Check the deposit, number of payments and dates.");
     }
     setBusy(true);
+    if (needsApproval) {
+      try {
+        await requestApproval({
+          standId: stand._id,
+          buyerContactId: draft.contactId,
+          buyerName: draft.name.trim(),
+          buyerPhone: draft.phone.trim() || undefined,
+          buyerEmail: draft.email.trim() || undefined,
+          leadId,
+          planId: terms ? (planId as Id<"devPlans">) : undefined,
+          planOptions: terms && !editRows ? { start: depositDue, firstDue, months: Number.isFinite(n) ? n : undefined, payInFull } : undefined,
+          schedule: editRows ? typedRows : undefined,
+          note: approvalNote.trim() || undefined,
+        });
+        animatedToast.success("Sent for approval", { description: `A sales manager will look at it. Stand ${stand.number} is held for ${draft.name.trim()} meanwhile.` });
+        onClose();
+      } catch (e) {
+        setError(getErrorMessage(e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const saleId = await sell({
         standId: stand._id,
@@ -892,7 +929,7 @@ function SellForm({
             {backLabel}
           </Button>
           <Button onClick={submit} disabled={busy}>
-            {busy ? "Selling..." : `Sell for ${money(salePrice > 0 ? salePrice : 0, c)}`}
+            {needsApproval ? (busy ? "Sending..." : "Send for approval") : busy ? "Selling..." : `Sell for ${money(salePrice > 0 ? salePrice : 0, c)}`}
           </Button>
         </div>
       }
@@ -979,7 +1016,7 @@ function SellForm({
               <button type="button" className="text-sm font-medium text-primary-ink hover:underline" onClick={() => setEditPlan((v) => !v)}>
                 {editPlan ? "Hide dates" : "Change dates"}
               </button>
-              {canManage && (
+              {(canManage || terms) && (
                 <button type="button" className="text-sm font-medium text-primary-ink hover:underline" onClick={() => (editRows ? setEditRows(false) : startEditRows())}>
                   {editRows ? "Use the plan" : "Edit rows"}
                 </button>
@@ -1030,6 +1067,12 @@ function SellForm({
             <PlanPreview rows={generated?.rows ?? []} currency={c} />
           )}
         </div>
+        {needsApproval && (
+          <div className="space-y-2 rounded-lg bg-[var(--status-warning-bg)] p-3 text-sm text-[var(--status-warning-fg)]">
+            <p>These are not the plan&apos;s numbers, so a sales manager approves the sale first. The stand is held for the buyer meanwhile.</p>
+            <Input value={approvalNote} onChange={(e) => setApprovalNote(e.target.value)} placeholder="Why the buyer needs these terms (optional)" />
+          </div>
+        )}
       </div>
     </Modal>
   );
