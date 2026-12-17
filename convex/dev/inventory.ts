@@ -606,7 +606,15 @@ export const requestSaleApproval = mutation({
     const dev = await getDevelopment(ctx, access.orgId, s.developmentId);
     // The numbers must make sense even for a manager; only the agent limits are lifted.
     const { terms, price } = await saleTerms(ctx, access.orgId, s, dev, sale, today, true);
-    const standard = terms ? generateSchedule(s.price, terms, { start: today, firstDue: today, months: terms.months }).price : s.price;
+    // The price the plan itself would charge (its price adjustment included).
+    let standard = s.price;
+    if (terms) {
+      try {
+        standard = generateSchedule(s.price, terms, { start: today, firstDue: today, months: terms.months }).price;
+      } catch {
+        standard = s.price;
+      }
+    }
     const changes = changesFrom(sale, s, terms, price, standard, today, dev.currency);
     if (!changes.length) throw new ConvexError("These are the plan's own terms, so you can sell it now");
     const requestId = await ctx.db.insert("devSaleRequests", {
