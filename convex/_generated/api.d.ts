@@ -19,6 +19,7 @@ import type * as commissions from "../commissions.js";
 import type * as contacts from "../contacts.js";
 import type * as copilotChats from "../copilotChats.js";
 import type * as crons from "../crons.js";
+import type * as demoAgency from "../demoAgency.js";
 import type * as dev_access from "../dev/access.js";
 import type * as dev_crm from "../dev/crm.js";
 import type * as dev_dashboard from "../dev/dashboard.js";
@@ -191,6 +192,7 @@ declare const fullApi: ApiFromModules<{
   contacts: typeof contacts;
   copilotChats: typeof copilotChats;
   crons: typeof crons;
+  demoAgency: typeof demoAgency;
   "dev/access": typeof dev_access;
   "dev/crm": typeof dev_crm;
   "dev/dashboard": typeof dev_dashboard;

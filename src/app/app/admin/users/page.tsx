@@ -560,12 +560,12 @@ export default function UsersPage() {
         </p>
       </div>
 
-      {readOnly && (
+      {overview?.asPlatform && (
         <div className="flex items-start gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm">
           <Eye className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
           <p>
-            You are viewing {overview?.orgName ?? "this agency"} as LayerSync, so changes are switched off here. The
-            agency&apos;s own admins assign groups and modules.
+            You are managing {overview.orgName}&apos;s users as LayerSync. Changes you make here take effect for the
+            agency straight away and are logged under your name.
           </p>
         </div>
       )}

@@ -1,7 +1,14 @@
 import { mutation, query, action, internalMutation, internalQuery } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import { getCurrentUser, requireAdmin, getCurrentUserOptional, getCurrentUserWithOrg } from "./helpers";
+import {
+  getCurrentUser,
+  requireAdmin,
+  requirePeopleAdmin,
+  adminActorLabel,
+  getCurrentUserOptional,
+  getCurrentUserWithOrg,
+} from "./helpers";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { Scrypt } from "lucia";
 import { recordAudit } from "./logs";
@@ -197,7 +204,7 @@ export const adminCreateUserInternal = internalMutation({
     const branchNote = branchName ? `; branch: ${branchName}` : "";
     await recordAudit(ctx, {
       actorUserId: args.adminId,
-      actorLabel: admin?.fullName || admin?.name || admin?.email,
+      actorLabel: admin ? adminActorLabel({ ...admin, asPlatform: !admin.orgId && !!admin.isPlatformAdmin }) : undefined,
       action: "user.create",
       category: "user",
       description: `Invited ${args.fullName} (${args.email}) as ${args.role}${groupNote}${roleNote}${branchNote}`,
@@ -270,7 +277,7 @@ export const adminCreateUser = action({
 export const adminSetUserBranch = mutation({
   args: { userId: v.id("users"), branchId: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const admin = await requireAdmin(ctx);
+    const admin = await requirePeopleAdmin(ctx);
     const target = await ctx.db.get(args.userId);
     if (!target || target.orgId !== admin.orgId) throw new ConvexError("User not found");
     const org = await ctx.db.get(admin.orgId);
@@ -282,7 +289,7 @@ export const adminSetUserBranch = mutation({
     await ctx.db.patch(target._id, { branchId: args.branchId || undefined, updatedAt: Date.now() });
     await recordAudit(ctx, {
       actorUserId: admin._id,
-      actorLabel: admin.fullName || admin.name || admin.email,
+      actorLabel: adminActorLabel(admin),
       action: "user.branch_change",
       category: "user",
       description: `Changed branch for ${target.email || "user"}: ${nameOf(before)} → ${nameOf(args.branchId)}`,
@@ -301,7 +308,7 @@ export const adminSetUserActive = mutation({
     isActive: v.boolean(),
   },
   handler: async (ctx, args) => {
-    const admin = await requireAdmin(ctx);
+    const admin = await requirePeopleAdmin(ctx);
     const targetUser = await ctx.db.get(args.userId);
     if (!targetUser || targetUser.orgId !== admin.orgId) {
       throw new Error("User not found");
@@ -323,7 +330,7 @@ export const adminSetUserActive = mutation({
     });
     await recordAudit(ctx, {
       actorUserId: admin._id,
-      actorLabel: admin.fullName || admin.name || admin.email,
+      actorLabel: adminActorLabel(admin),
       action: args.isActive ? "user.activate" : "user.deactivate",
       category: "user",
       description: `${args.isActive ? "Activated" : "Deactivated"} ${targetUser.email || targetUser.fullName || "user"}`,
@@ -341,7 +348,7 @@ export const adminSetUserRole = mutation({
     role: v.union(v.literal("admin"), v.literal("agent")),
   },
   handler: async (ctx, args) => {
-    const currentAdmin = await requireAdmin(ctx);
+    const currentAdmin = await requirePeopleAdmin(ctx);
 
     const targetUser = await ctx.db.get(args.userId);
     if (!targetUser || targetUser.orgId !== currentAdmin.orgId) {
@@ -386,7 +393,7 @@ export const adminSetUserRole = mutation({
     });
     await recordAudit(ctx, {
       actorUserId: currentAdmin._id,
-      actorLabel: currentAdmin.fullName || currentAdmin.name || currentAdmin.email,
+      actorLabel: adminActorLabel(currentAdmin),
       action: "user.role_change",
       category: "user",
       description: `Changed role for ${targetUser.email || "user"}: ${oldRole} → ${args.role}`,
@@ -488,7 +495,7 @@ export const adminUpdateUserTimezone = mutation({
     timezone: v.string(),
   },
   handler: async (ctx, args) => {
-    const admin = await requireAdmin(ctx);
+    const admin = await requirePeopleAdmin(ctx);
     const targetUser = await ctx.db.get(args.userId);
     if (!targetUser || targetUser.orgId !== admin.orgId) {
       throw new Error("User not found");
@@ -539,10 +546,16 @@ export const getAdminForAction = internalQuery({
   args: { userId: v.id("users") },
   handler: async (ctx, args) => {
     const user = await ctx.db.get(args.userId);
-    if (!user || !user.isActive || user.role !== "admin" || !user.orgId) {
-      return null;
+    if (!user || !user.isActive) return null;
+    if (user.orgId) {
+      return user.role === "admin" ? { _id: user._id, orgId: user.orgId } : null;
     }
-    return { _id: user._id, orgId: user.orgId };
+    // LayerSync staff who have opened an agency may manage its people
+    // (see requirePeopleAdmin); this query only serves those actions.
+    if (user.isPlatformAdmin && user.platformViewOrgId) {
+      return { _id: user._id, orgId: user.platformViewOrgId };
+    }
+    return null;
   },
 });
 
@@ -599,7 +612,7 @@ export const adminResetUserPasswordInternal = internalMutation({
         : "";
     await recordAudit(ctx, {
       actorUserId: args.adminId,
-      actorLabel: admin?.fullName || admin?.name || admin?.email,
+      actorLabel: admin ? adminActorLabel({ ...admin, asPlatform: !admin.orgId && !!admin.isPlatformAdmin }) : undefined,
       action: "user.password_reset_by_admin",
       category: "user",
       description: `Reset password for ${targetUser.email || "user"} (temp password issued)${cleanupNote}`,
