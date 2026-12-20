@@ -574,7 +574,14 @@ export const seedDev = internalMutation({
   handler: async (ctx, seed): Promise<string> => {
     await loadSeed(ctx, seed);
     const existing = await ctx.db.query("finDevelopments").withIndex("by_org", (q) => q.eq("orgId", seed.orgId)).first();
-    if (existing) return "Dev: already has data";
+    if (existing) {
+      // Phone builds up to 1.0.0 (6) cannot show stands sold or held by
+      // another agency or withheld, so the demo keeps to its own statuses.
+      const stands = await ctx.db.query("devStands").withIndex("by_development", (q) => q.eq("developmentId", existing._id)).collect();
+      const others = stands.filter((s) => s.status !== "available" && s.status !== "reserved" && s.status !== "sold");
+      for (const s of others) await ctx.db.patch(s._id, { status: "available", external: undefined, updatedAt: Date.now() });
+      return others.length ? `Dev: already has data; ${others.length} stands set back to available` : "Dev: already has data";
+    }
     const now = Date.now();
     const d = today();
     const devId = await ctx.db.insert("finDevelopments", {
@@ -600,12 +607,11 @@ export const seedDev = internalMutation({
     for (let i = 1; i <= 12; i++) {
       const sizeSqm = 500 + ((i * 37) % 5) * 50;
       const base = { orgId: seed.orgId, developmentId: devId, number: String(100 + i), sizeSqm, price: sizeSqm * 55, createdAt: now, updatedAt: now };
-      if (i === 3 || i === 8) {
-        await ctx.db.insert("devStands", { ...base, status: "reserved", reservedFor: { name: i === 3 ? "Kudakwashe Marufu" : "Tariro Gwasira", phone: `+263 77 000 07${10 + i}`, until: addDays(d, 7), byUserId: rudo, agentUserId: rudo } });
-      } else if (i === 5 || i === 11) {
-        await ctx.db.insert("devStands", { ...base, status: "sold_other", external: { agency: "Another agency", date: addDays(d, -14), byUserId: seed.adminId } });
-      } else if (i === 12) {
-        await ctx.db.insert("devStands", { ...base, status: "withheld", external: { notes: "Held back by the developer", byUserId: seed.adminId } });
+      // Only our own statuses: phone builds up to 1.0.0 (6) cannot show stands
+      // sold or held by another agency or withheld by the developer.
+      if (i === 3 || i === 8 || i === 11) {
+        const name = i === 3 ? "Kudakwashe Marufu" : i === 8 ? "Tariro Gwasira" : "Munyaradzi Chuma";
+        await ctx.db.insert("devStands", { ...base, status: "reserved", reservedFor: { name, phone: `+263 77 000 07${10 + i}`, until: addDays(d, 7), byUserId: rudo, agentUserId: rudo } });
       } else {
         await ctx.db.insert("devStands", { ...base, status: "available" });
       }

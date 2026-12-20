@@ -6,12 +6,12 @@ import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { Body, Chips, EmptyState, Loading, Row, Screen } from "../../../components/ui";
-import { STATUS, StockBar, type StandStatus } from "../../../components/dev/stand-status";
+import { STATUS, StockBar, isNotOurs, statusStyle } from "../../../components/dev/stand-status";
 import { StandSheet } from "../../../components/dev/stand-sheet";
 import { useRefresh } from "../../../lib/stay/hooks";
 import { colors, font, radius, space } from "../../../lib/theme";
 
-type Filter = "all" | StandStatus;
+type Filter = "all" | "available" | "reserved" | "sold" | "other";
 
 const TILE = 64;
 const GAP = space.sm;
@@ -27,9 +27,10 @@ export default function Development() {
   if (data === undefined) return <Loading />;
 
   const { development: dev, role, stands } = data;
-  const counts = { available: 0, reserved: 0, sold: 0 };
-  for (const s of stands) counts[s.status]++;
-  const shown = filter === "all" ? stands : stands.filter((s) => s.status === filter);
+  const counts = { available: 0, reserved: 0, sold: 0, other: 0 };
+  for (const s of stands) counts[isNotOurs(s.status) ? "other" : (s.status as "available" | "reserved" | "sold")]++;
+  const shown =
+    filter === "all" ? stands : stands.filter((s) => (filter === "other" ? isNotOurs(s.status) : s.status === filter));
   const stand = selected ? stands.find((s) => s._id === selected) ?? null : null;
 
   // As many tiles as fit across, at least four, filling the row exactly.
@@ -42,9 +43,10 @@ export default function Development() {
       <Screen onRefresh={onRefresh} refreshing={refreshing}>
         <View style={{ gap: space.sm }}>
           {!!dev.location && <Body muted>{dev.location}</Body>}
-          <StockBar sold={counts.sold} reserved={counts.reserved} available={counts.available} />
+          <StockBar sold={counts.sold} reserved={counts.reserved} available={counts.available} other={counts.other} />
           <Body small muted>
-            {counts.available} available, {counts.reserved} reserved, {counts.sold} sold. Prices in {dev.currency}.
+            {counts.available} available, {counts.reserved} reserved, {counts.sold} sold
+            {counts.other ? `, ${counts.other} not ours` : ""}. Prices in {dev.currency}.
           </Body>
         </View>
 
@@ -56,17 +58,18 @@ export default function Development() {
             { value: "available", label: `Available ${counts.available}` },
             { value: "reserved", label: `Reserved ${counts.reserved}` },
             { value: "sold", label: `Sold ${counts.sold}` },
+            ...(counts.other ? [{ value: "other" as const, label: `Not ours ${counts.other}` }] : []),
           ]}
         />
 
         {stands.length === 0 ? (
           <EmptyState icon="grid-outline" title="No stands yet" message="Stands are added to a development on the website." />
         ) : shown.length === 0 ? (
-          <EmptyState icon="grid-outline" title={`No ${filter} stands`} />
+          <EmptyState icon="grid-outline" title={filter === "other" ? "No stands sold or held elsewhere" : `No ${filter} stands`} />
         ) : (
           <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: "row", flexWrap: "wrap", gap: GAP }}>
             {shown.map((s) => {
-              const st = STATUS[s.status];
+              const st = statusStyle(s.status);
               const overdue = s.status === "sold" && !!s.sale && s.sale.overdue > 0;
               return (
                 <Pressable
