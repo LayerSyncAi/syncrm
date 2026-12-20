@@ -1,7 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { Scrypt } from "lucia";
 import { rebuildPasswordAccount, randomPassword } from "./lib/authReconcile";
 
 /**
@@ -168,7 +167,7 @@ export const repairUserAuth = internalAction({
       const email = rawEmail.trim().toLowerCase();
       try {
         const tempPassword = randomPassword();
-        const passwordHash = await new Scrypt().hash(tempPassword);
+        const passwordHash = await ctx.runAction(internal.passwordNode.hashPassword, { password: tempPassword });
         const result = await ctx.runMutation(
           internal.authRepair.repairUserAuthInternal,
           { email, passwordHash }

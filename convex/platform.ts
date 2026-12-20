@@ -21,7 +21,6 @@ import {
   MutationCtx,
 } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
-import { Scrypt } from "lucia";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { internal } from "./_generated/api";
 import { Doc, Id, TableNames } from "./_generated/dataModel";
@@ -283,7 +282,7 @@ export const grantPlatformAdmin = action({
     if (!caller) throw new ConvexError("Platform access required");
 
     const tempPassword = randomPassword();
-    const passwordHash = await new Scrypt().hash(tempPassword);
+    const passwordHash = await ctx.runAction(internal.passwordNode.hashPassword, { password: tempPassword });
     const result = await ctx.runMutation(internal.platform.grantPlatformAdminInternal, {
       email: args.email,
       fullName: args.fullName,
@@ -302,7 +301,7 @@ export const grantPlatformAdminCli = internalAction({
   args: { email: v.string(), fullName: v.optional(v.string()) },
   handler: async (ctx, args): Promise<{ userId: Id<"users">; created: boolean; alreadyAdmin: boolean; tempPasswordHint: string | null }> => {
     const tempPassword = randomPassword();
-    const passwordHash = await new Scrypt().hash(tempPassword);
+    const passwordHash = await ctx.runAction(internal.passwordNode.hashPassword, { password: tempPassword });
     const result = await ctx.runMutation(internal.platform.grantPlatformAdminInternal, {
       email: args.email,
       fullName: args.fullName,

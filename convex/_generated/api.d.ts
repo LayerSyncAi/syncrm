@@ -98,6 +98,7 @@ import type * as notify_settings from "../notify/settings.js";
 import type * as onboarding from "../onboarding.js";
 import type * as organizations from "../organizations.js";
 import type * as owners from "../owners.js";
+import type * as passwordNode from "../passwordNode.js";
 import type * as passwordReset from "../passwordReset.js";
 import type * as platform from "../platform.js";
 import type * as platformLib from "../platformLib.js";
@@ -271,6 +272,7 @@ declare const fullApi: ApiFromModules<{
   onboarding: typeof onboarding;
   organizations: typeof organizations;
   owners: typeof owners;
+  passwordNode: typeof passwordNode;
   passwordReset: typeof passwordReset;
   platform: typeof platform;
   platformLib: typeof platformLib;

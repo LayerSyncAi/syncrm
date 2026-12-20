@@ -5,7 +5,6 @@ import type { GenericActionCtx, GenericDataModel } from "convex/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { SIGN_IN_ERROR, signInErrorCodeFor } from "./lib/signInErrors";
-import { Scrypt } from "lucia";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -74,7 +73,9 @@ async function signInWithPassword(
   if (found === null) throw new ConvexError(SIGN_IN_ERROR.invalidCredentials);
   if (found.rateLimited) throw new ConvexError(SIGN_IN_ERROR.tooManyAttempts);
 
-  const correct = found.secret !== "" && (await new Scrypt().verify(found.secret, password));
+  // Checked on Node (passwordNode.ts): the same hash, in a fraction of the time.
+  const correct =
+    found.secret !== "" && (await ctx.runAction(internal.passwordNode.verifyPassword, { hash: found.secret, password }));
   if (!correct) {
     await ctx.runMutation(internal.authPassword.recordFailedSignIn, { accountId: found.accountId });
     throw new ConvexError(SIGN_IN_ERROR.invalidCredentials);

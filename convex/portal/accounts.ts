@@ -9,7 +9,6 @@
  */
 import { action, internalMutation, mutation, query } from "../_generated/server";
 import { ConvexError, v } from "convex/values";
-import { Scrypt } from "lucia";
 import { internal } from "../_generated/api";
 import { Doc, Id } from "../_generated/dataModel";
 import { MutationCtx, QueryCtx } from "../_generated/server";
@@ -176,7 +175,7 @@ export const invite = action({
   args: { contactId: v.id("contacts"), kind: portalKindValidator },
   handler: async (ctx, args): Promise<{ email: string; emailed: boolean }> => {
     const password = randomPassword();
-    const passwordHash = await new Scrypt().hash(password);
+    const passwordHash = await ctx.runAction(internal.passwordNode.hashPassword, { password: password });
     const result = await ctx.runMutation(internal.portal.accounts.createInviteInternal, {
       contactId: args.contactId,
       kind: args.kind,

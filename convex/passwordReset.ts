@@ -2,7 +2,6 @@ import { v } from "convex/values";
 import { mutation, query, action, internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { sendPasswordResetEmail } from "./email";
-import { Scrypt } from "lucia";
 
 // Generate a random token (32 bytes hex)
 function generateToken(): string {
@@ -143,10 +142,6 @@ export const validateResetToken = query({
   },
 });
 
-// Hash password for storage using Scrypt (compatible with @convex-dev/auth Password provider)
-async function hashPassword(password: string): Promise<string> {
-  return await new Scrypt().hash(password);
-}
 
 // Reset password with token (internal mutation for password update)
 export const resetPasswordInternal = internalMutation({
@@ -245,7 +240,8 @@ export const resetPassword = action({
     }
 
     // Hash the new password
-    const newPasswordHash = await hashPassword(args.newPassword);
+    // Hashed on Node (passwordNode.ts), in the same format Convex Auth reads.
+    const newPasswordHash = await ctx.runAction(internal.passwordNode.hashPassword, { password: args.newPassword });
 
     // Update password in database
     const result: ResetPasswordResult = await ctx.runMutation(
