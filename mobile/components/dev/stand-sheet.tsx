@@ -12,7 +12,7 @@ import { Body, Button, Card, DateField, Facts, Field, Notice, Row, Sheet } from 
 import { useSession } from "../../lib/session";
 import { confirm, useRun } from "../../lib/useRun";
 import { colors, font, space } from "../../lib/theme";
-import { STATUS, type StandStatus } from "./stand-status";
+import { isNotOurs, statusStyle, type StandStatus } from "./stand-status";
 import { buildPlan, sameDayNextMonth } from "../../../convex/finance/lib";
 import { addDays, dateLabel, money, parseAmount, todayLocal } from "@/lib/finance/format";
 
@@ -23,6 +23,7 @@ export type InventoryStand = {
   price: number;
   status: StandStatus;
   reservedFor: { name: string; phone?: string; until?: string; byUserId?: Id<"users"> } | null;
+  external?: { agency?: string; date?: string; until?: string; notes?: string } | null;
   notes: string;
   sale: { _id: Id<"finStands">; buyerName: string; paidToDate: number; balance: number; overdue: number; status: string } | null;
 };
@@ -85,7 +86,7 @@ function StandSummary({
   const { user } = useSession();
   const release = useMutation(api.dev.inventory.release);
   const { busy, run } = useRun();
-  const st = STATUS[stand.status];
+  const st = statusStyle(stand.status);
   const r = stand.reservedFor;
   const canRelease = canManage || (!!r?.byUserId && r.byUserId === user?._id);
 
@@ -130,6 +131,21 @@ function StandSummary({
           {canManage && <Button variant="brand" icon="checkmark-circle-outline" title="Sell" onPress={onSell} />}
           {canRelease && <Button variant="secondary" icon="lock-open-outline" title="Release" onPress={doRelease} loading={busy} />}
           {!canManage && !canRelease && <Body small muted>The agent who reserved it or a sales manager can release it.</Body>}
+        </>
+      )}
+
+      {isNotOurs(stand.status) && (
+        <>
+          <Facts
+            items={[
+              { label: "Agency", value: stand.external?.agency ?? "" },
+              { label: "Date", value: stand.external?.date ? dateLabel(stand.external.date) : "" },
+              { label: "Until", value: stand.external?.until ? dateLabel(stand.external.until) : "" },
+              ...facts,
+            ]}
+          />
+          {!!stand.external?.notes && <Body small muted>{stand.external.notes}</Body>}
+          <Body small muted>Not ours to sell. A sales manager can change this on the website.</Body>
         </>
       )}
 

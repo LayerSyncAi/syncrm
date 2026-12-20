@@ -133,6 +133,19 @@ describe("Demo agency for App Review", () => {
     expect(cx.db.all("organizations").filter((o) => o.slug === demo.DEMO_SLUG)).toHaveLength(1);
   });
 
+  it("keeps demo stands to statuses phone build 6 can show, fixing older demo data on a re-run", async () => {
+    const { seed } = await runAll();
+    const stands = () => cx.db.all("devStands").filter((r) => r.orgId === seed.orgId);
+    expect(stands().every((st) => ["available", "reserved", "sold"].includes(st.status))).toBe(true);
+
+    // Demo data from the first version had stands sold or withheld elsewhere.
+    const [a, b] = stands();
+    await cx.db.patch(a._id, { status: "sold_other", external: { agency: "X", byUserId: seed.adminId } });
+    await cx.db.patch(b._id, { status: "withheld", external: { byUserId: seed.adminId } });
+    expect(await cx.mutation(demo.seedDev, seed)).toMatch(/2 stands set back to available/);
+    expect(stands().every((st) => ["available", "reserved", "sold"].includes(st.status) && !st.external)).toBe(true);
+  });
+
   it("refuses platform admins and unknown emails", async () => {
     await cx.db.insert("users", { email: "staff@layersync.test", role: "admin", isActive: true, isPlatformAdmin: true, createdAt: now, updatedAt: now });
     await expect(cx.mutation(demo.prepareAgency, { email: "staff@layersync.test" })).rejects.toThrow(/platform admin/);
