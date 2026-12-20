@@ -10,7 +10,6 @@
  */
 import { action, internalMutation, mutation, query, ActionCtx, MutationCtx } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
-import { Scrypt } from "lucia";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
@@ -302,7 +301,7 @@ export const createOrganization = action({
     }
 
     const tempPassword = password || randomPassword();
-    const passwordHash = await new Scrypt().hash(tempPassword);
+    const passwordHash = await ctx.runAction(internal.passwordNode.hashPassword, { password: tempPassword });
 
     let created: { orgId: Id<"organizations">; ownerId: Id<"users"> };
     try {
@@ -663,7 +662,7 @@ export const resetMemberPassword = action({
       throw new ConvexError(`Use at least ${MIN_PASSWORD_LENGTH} characters`);
     }
     const tempPassword = password || randomPassword();
-    const passwordHash = await new Scrypt().hash(tempPassword);
+    const passwordHash = await ctx.runAction(internal.passwordNode.hashPassword, { password: tempPassword });
     const { email } = await ctx.runMutation(internal.onboarding.resetMemberPasswordInternal, {
       actorUserId: caller._id,
       orgId: args.orgId,

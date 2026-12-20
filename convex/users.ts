@@ -10,7 +10,6 @@ import {
   getCurrentUserWithOrg,
 } from "./helpers";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { Scrypt } from "lucia";
 import { recordAudit } from "./logs";
 import { rebuildPasswordAccount, randomPassword } from "./lib/authReconcile";
 import { assertEmailAvailable } from "./lib/accountChecks";
@@ -247,7 +246,7 @@ export const adminCreateUser = action({
 
     // Hash with Scrypt (same as the @convex-dev/auth Password provider)
     const tempPassword = randomPassword();
-    const passwordHash = await new Scrypt().hash(tempPassword);
+    const passwordHash = await ctx.runAction(internal.passwordNode.hashPassword, { password: tempPassword });
     const email = args.email.trim().toLowerCase();
     const fullName = args.fullName.trim();
 
@@ -644,7 +643,7 @@ export const adminResetUserPassword = action({
     if (!admin) throw new Error("Admin access required");
 
     const tempPassword = randomPassword();
-    const passwordHash = await new Scrypt().hash(tempPassword);
+    const passwordHash = await ctx.runAction(internal.passwordNode.hashPassword, { password: tempPassword });
 
     const result = await ctx.runMutation(internal.users.adminResetUserPasswordInternal, {
       adminId: admin._id,
@@ -728,7 +727,7 @@ export const forceChangePassword = action({
     }
 
     // Hash the new password using Scrypt (compatible with @convex-dev/auth)
-    const passwordHash = await new Scrypt().hash(args.newPassword);
+    const passwordHash = await ctx.runAction(internal.passwordNode.hashPassword, { password: args.newPassword });
 
     await ctx.runMutation(internal.users.forceChangePasswordInternal, {
       userId,
