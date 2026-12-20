@@ -7,7 +7,9 @@ import { useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -31,7 +33,12 @@ export { Ionicons };
 
 // ── Layout ─────────────────────────────────────────────────────────────
 
-/** A scrolling page with the app background and side gutters. */
+/**
+ * A scrolling page with the app background and side gutters. On iOS it makes
+ * room for the keyboard and scrolls the field being typed in above it; Android
+ * resizes the window itself. A screen that lifts its own footer with a
+ * KeyboardAvoidingView passes automaticallyAdjustKeyboardInsets={false}.
+ */
 export function Screen({
   children,
   contentStyle,
@@ -44,6 +51,8 @@ export function Screen({
       style={styles.screen}
       contentContainerStyle={[styles.screenContent, contentStyle]}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      automaticallyAdjustKeyboardInsets
       refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} /> : undefined}
       {...rest}
     >
@@ -70,6 +79,8 @@ export function List<T>({
       ListEmptyComponent={empty ? <>{empty}</> : undefined}
       ItemSeparatorComponent={() => <View style={{ height: space.sm }} />}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      automaticallyAdjustKeyboardInsets
       {...rest}
     />
   );
@@ -497,23 +508,34 @@ export function DateField({ label, value, onChange, hint }: { label: string; val
 
 // ── Sheets ─────────────────────────────────────────────────────────────
 
-/** A bottom sheet for forms and pickers. */
+/**
+ * A bottom sheet for forms and pickers. When the keyboard opens the sheet
+ * rises above it and its body scrolls, so the field being typed in and the
+ * footer buttons stay in view.
+ */
 export function Sheet({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} />
-      <SafeAreaView edges={["bottom"]} style={styles.sheet}>
-        <View style={styles.sheetHead}>
-          <Text style={styles.sheetTitle}>{title}</Text>
-          <Pressable onPress={onClose} accessibilityLabel="Close" hitSlop={10}>
-            <Ionicons name="close" size={22} color={colors.muted} />
-          </Pressable>
-        </View>
-        <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.md }} keyboardShouldPersistTaps="handled">
-          {children}
-        </ScrollView>
-        {footer && <View style={styles.sheetFoot}>{footer}</View>}
-      </SafeAreaView>
+      <KeyboardAvoidingView style={styles.sheetWrap} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
+        <SafeAreaView edges={["bottom"]} style={styles.sheet}>
+          <View style={styles.sheetHead}>
+            <Text style={styles.sheetTitle}>{title}</Text>
+            <Pressable onPress={onClose} accessibilityLabel="Close" hitSlop={10}>
+              <Ionicons name="close" size={22} color={colors.muted} />
+            </Pressable>
+          </View>
+          <ScrollView
+            style={styles.sheetBody}
+            contentContainerStyle={{ padding: space.lg, gap: space.md }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+          >
+            {children}
+          </ScrollView>
+          {footer && <View style={styles.sheetFoot}>{footer}</View>}
+        </SafeAreaView>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -569,8 +591,10 @@ const styles = StyleSheet.create({
   eye: { position: "absolute", right: 0, top: 0, bottom: 0, width: 44, alignItems: "center", justifyContent: "center" },
   option: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 14, paddingHorizontal: space.lg, borderBottomWidth: 1, borderBottomColor: colors.border },
   check: { flexDirection: "row", alignItems: "flex-start", gap: space.md, paddingVertical: space.sm },
-  backdrop: { flex: 1, backgroundColor: "rgba(15,23,42,0.4)" },
-  sheet: { backgroundColor: colors.card, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, maxHeight: "88%" },
+  sheetWrap: { flex: 1, justifyContent: "flex-end" },
+  backdrop: { flex: 1, minHeight: 48, backgroundColor: "rgba(15,23,42,0.4)" },
+  sheet: { backgroundColor: colors.card, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, maxHeight: "88%", flexShrink: 1 },
+  sheetBody: { flexGrow: 0, flexShrink: 1 },
   sheetHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: space.lg, borderBottomWidth: 1, borderBottomColor: colors.border },
   sheetTitle: { fontSize: font.lg, fontWeight: "700", color: colors.text },
   sheetFoot: { padding: space.lg, borderTopWidth: 1, borderTopColor: colors.border, gap: space.sm },

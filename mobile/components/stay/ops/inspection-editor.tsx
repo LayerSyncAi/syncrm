@@ -142,7 +142,7 @@ export function InspectionEditor({ inspection }: { inspection: Detail }) {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={90}>
-      <Screen contentStyle={{ gap: space.lg, paddingBottom: space.xl }}>
+      <Screen contentStyle={{ gap: space.lg, paddingBottom: space.xl }} automaticallyAdjustKeyboardInsets={false}>
         <View style={{ gap: 2 }}>
           <Text style={{ fontSize: font.lg, fontWeight: "700", color: colors.text }}>{inspection.typeLabel} inspection</Text>
           <Body muted small>{`${inspection.propertyTitle}, ${inspection.unitLabel}${inspection.tenantName ? `. Tenant: ${inspection.tenantName}` : ""}`}</Body>

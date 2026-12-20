@@ -11,6 +11,7 @@ import { DeactivatedAccount, ForcedPasswordChange } from "../components/AccountG
 import { PushBridge } from "../components/PushBridge";
 import { OfflineBanner } from "../components/OfflineBanner";
 import { ToastHost } from "../lib/toast";
+import { useWelcomeSeen } from "../lib/onboarding";
 
 export { ScreenError as ErrorBoundary } from "../components/ScreenError";
 
@@ -28,25 +29,30 @@ export default function RootLayout() {
 }
 
 /** Screens anyone may open without signing in. */
-const PUBLIC = new Set(["sign-in", "forgot-password"]);
+const PUBLIC = new Set(["welcome", "sign-in", "forgot-password"]);
 
 function RootStack() {
-  const { loading, signedIn, user, deactivated, isPortal } = useSession();
+  const { loading: sessionLoading, signedIn, user, deactivated, isPortal } = useSession();
+  const welcomeSeen = useWelcomeSeen();
+  const loading = sessionLoading || welcomeSeen === undefined;
   const segments = useSegments();
   const router = useRouter();
   const first = segments[0] ?? "";
 
-  // The splash stays up until we know who is signed in.
+  // The splash stays up until we know who is signed in and whether this
+  // device has seen the welcome tour.
   useEffect(() => {
     if (!loading) SplashScreen.hideAsync();
   }, [loading]);
 
   // Keep everyone where they belong, whatever link opened the app: signed-out
-  // people go to sign-in, portal users stay in the portal and staff out of it.
+  // people see the welcome tour once, then sign-in; portal users stay in the
+  // portal and staff out of it.
   useEffect(() => {
     if (loading) return;
     if (!signedIn || !user) {
-      if (!PUBLIC.has(first)) router.replace("/sign-in");
+      if (!welcomeSeen && first !== "welcome") router.replace("/welcome");
+      else if (!PUBLIC.has(first)) router.replace("/sign-in");
     } else if (PUBLIC.has(first)) {
       router.replace("/");
     } else if (isPortal && first !== "portal") {
@@ -54,7 +60,7 @@ function RootStack() {
     } else if (!isPortal && first === "portal") {
       router.replace("/");
     }
-  }, [loading, signedIn, user, isPortal, first, router]);
+  }, [loading, signedIn, user, isPortal, first, router, welcomeSeen]);
 
   return (
     <View style={{ flex: 1 }}>
@@ -68,7 +74,8 @@ function RootStack() {
         }}
       >
         <Stack.Screen name="index" options={{ headerShown: false }} />
-        <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+        <Stack.Screen name="welcome" options={{ headerShown: false, animation: "fade" }} />
+        <Stack.Screen name="sign-in" options={{ headerShown: false, animation: "fade" }} />
         <Stack.Screen name="forgot-password" options={{ title: "Reset password" }} />
         <Stack.Screen name="hub" options={{ headerShown: false }} />
         <Stack.Screen name="notifications" options={{ title: "Notifications" }} />
