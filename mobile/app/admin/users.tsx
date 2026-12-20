@@ -99,6 +99,7 @@ function Inner() {
         header={
           <View style={{ gap: space.sm }}>
             {readOnly ? <Notice tone="warning">Platform view is read-only. You can see who opens what, but not change it.</Notice> : null}
+            {overview?.asPlatform ? <Notice tone="warning">You are managing {overview.orgName}'s users as LayerSync. Changes take effect straight away.</Notice> : null}
             <SearchBar value={search} onChangeText={setSearch} placeholder="Search users" />
             <Chips options={filterOptions} value={moduleFilter} onChange={setModuleFilter} />
           </View>

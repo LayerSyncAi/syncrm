@@ -35,6 +35,7 @@ function Inner() {
     <>
       <Screen>
         {readOnly ? <Notice tone="warning">Platform view is read-only. You can see {overview.orgName}'s access but not change it.</Notice> : null}
+        {overview.asPlatform ? <Notice tone="warning">You are managing {overview.orgName}'s access as LayerSync. Changes take effect straight away.</Notice> : null}
         <Chips
           options={[
             { value: "modules", label: "Modules" },

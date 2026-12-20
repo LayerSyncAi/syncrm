@@ -10,12 +10,13 @@
  * pure. Every write here keeps those copies in step with the group.
  *
  * Seats (lib/moduleSeats.ts) are checked on every change that gives people a
- * module. LayerSync platform staff can see all of this read-only.
+ * module. LayerSync platform admins who have opened an agency can manage all
+ * of this too (helpers.requirePeopleAdmin); their changes are logged as theirs.
  */
 import { ConvexError, v } from "convex/values";
 import { mutation, query, MutationCtx, QueryCtx } from "./_generated/server";
 import { Doc, Id } from "./_generated/dataModel";
-import { requireAdmin } from "./helpers";
+import { adminActorLabel, requirePeopleAdmin } from "./helpers";
 import { recordAudit } from "./logs";
 import {
   ESTATE_ROLES,
@@ -134,13 +135,12 @@ export async function buildAccessPatch(
 /**
  * Everything the admin's Users screen shows: the agency's modules with who
  * can open each and why, the groups, and every person's access.
- * LayerSync staff viewing an agency get the same, marked read-only.
+ * LayerSync staff viewing an agency get the same and can change it.
  */
 export const overview = query({
   args: {},
   handler: async (ctx) => {
-    const me = await requireAdmin(ctx);
-    const own = await ctx.db.get(me._id);
+    const me = await requirePeopleAdmin(ctx);
     const org = await ctx.db.get(me.orgId);
     if (!org) return null;
     const [users, groups] = await Promise.all([orgUsers(ctx, org._id), orgGroups(ctx, org._id)]);
@@ -177,8 +177,11 @@ export const overview = query({
     const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
     return {
       orgName: org.name,
-      // Platform staff looking at a client's agency cannot change anything.
-      readOnly: !own?.orgId,
+      // LayerSync platform admins may manage a client's people too
+      // (requirePeopleAdmin), so nobody sees this screen read-only. The flag
+      // stays for older app builds; `asPlatform` lets screens say who is acting.
+      readOnly: false,
+      asPlatform: me.asPlatform,
       modules: modules.map((k) => ({
         key: k,
         used: usage[k],
@@ -243,7 +246,7 @@ const groupArgs = {
 export const createGroup = mutation({
   args: groupArgs,
   handler: async (ctx, args) => {
-    const admin = await requireAdmin(ctx);
+    const admin = await requirePeopleAdmin(ctx);
     const org = await loadOrg(ctx, admin.orgId);
     const clean = await cleanGroupInput(ctx, org, { ...args, estateRoles: args.estateRoles ?? [] }, null);
     const now = Date.now();
@@ -257,7 +260,7 @@ export const createGroup = mutation({
     });
     await recordAudit(ctx, {
       actorUserId: admin._id,
-      actorLabel: personLabel(admin),
+      actorLabel: adminActorLabel(admin),
       action: "group.create",
       category: "user",
       description: `Created group ${clean.name}: ${moduleList(clean.modules)}`,
@@ -275,7 +278,7 @@ export const createGroup = mutation({
 export const updateGroup = mutation({
   args: { groupId: v.id("userGroups"), ...groupArgs },
   handler: async (ctx, args) => {
-    const admin = await requireAdmin(ctx);
+    const admin = await requirePeopleAdmin(ctx);
     const org = await loadOrg(ctx, admin.orgId);
     const group = await loadGroup(ctx, org._id, args.groupId);
     const clean = await cleanGroupInput(ctx, org, { ...args, estateRoles: args.estateRoles ?? [] }, group);
@@ -297,7 +300,7 @@ export const updateGroup = mutation({
     }
     await recordAudit(ctx, {
       actorUserId: admin._id,
-      actorLabel: personLabel(admin),
+      actorLabel: adminActorLabel(admin),
       action: "group.update",
       category: "user",
       description:
@@ -320,7 +323,7 @@ export const updateGroup = mutation({
 export const deleteGroup = mutation({
   args: { groupId: v.id("userGroups") },
   handler: async (ctx, args) => {
-    const admin = await requireAdmin(ctx);
+    const admin = await requirePeopleAdmin(ctx);
     const group = await loadGroup(ctx, admin.orgId, args.groupId);
     const members = (await orgUsers(ctx, admin.orgId)).filter((u) => isMember(u, group._id));
     if (members.length > 0) {
@@ -331,7 +334,7 @@ export const deleteGroup = mutation({
     await ctx.db.delete(group._id);
     await recordAudit(ctx, {
       actorUserId: admin._id,
-      actorLabel: personLabel(admin),
+      actorLabel: adminActorLabel(admin),
       action: "group.delete",
       category: "user",
       description: `Deleted group ${group.name}`,
@@ -354,7 +357,7 @@ const SUGGESTED_GROUPS: { name: string; modules: ModuleKey[]; estateRoles: Estat
 export const createSuggestedGroups = mutation({
   args: {},
   handler: async (ctx) => {
-    const admin = await requireAdmin(ctx);
+    const admin = await requirePeopleAdmin(ctx);
     const org = await loadOrg(ctx, admin.orgId);
     const on = orgModules(org);
     const taken = new Set((await orgGroups(ctx, org._id)).map((g) => g.name.toLowerCase()));
@@ -377,7 +380,7 @@ export const createSuggestedGroups = mutation({
     if (created.length > 0) {
       await recordAudit(ctx, {
         actorUserId: admin._id,
-        actorLabel: personLabel(admin),
+        actorLabel: adminActorLabel(admin),
         action: "group.create",
         category: "user",
         description: `Added starter groups: ${created.join(", ")}`,
@@ -407,7 +410,7 @@ export const setUserAccess = mutation({
     estateRoles: v.array(estateRoleValidator),
   },
   handler: async (ctx, args) => {
-    const admin = await requireAdmin(ctx);
+    const admin = await requirePeopleAdmin(ctx);
     const target = await ctx.db.get(args.userId);
     if (!target || target.orgId !== admin.orgId) throw new ConvexError("User not found");
     const org = await loadOrg(ctx, admin.orgId);
@@ -424,7 +427,7 @@ export const setUserAccess = mutation({
     const beforeGroup = usesGroupAccess(target) && target.groupId ? (await ctx.db.get(target.groupId))?.name : undefined;
     await recordAudit(ctx, {
       actorUserId: admin._id,
-      actorLabel: personLabel(admin),
+      actorLabel: adminActorLabel(admin),
       action: "user.access_change",
       category: "user",
       description:

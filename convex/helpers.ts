@@ -126,6 +126,43 @@ export async function requireAdmin(ctx: QueryCtx | MutationCtx) {
 }
 
 /**
+ * Admin gate for managing an agency's PEOPLE: inviting users, roles, branches,
+ * password resets, groups and module access.
+ *
+ * Agency admins pass as with requireAdmin. LayerSync platform admins who have
+ * opened an agency (platformViewOrgId) also pass, in queries AND mutations, so
+ * they can sort out a client's logins and access. Every other write in
+ * platform view stays blocked by getCurrentUserWithOrg.
+ *
+ * `asPlatform` is true for LayerSync staff, so audit entries can say so.
+ */
+export async function requirePeopleAdmin(ctx: QueryCtx | MutationCtx) {
+  const user = await getCurrentUser(ctx);
+  if (user.orgId) {
+    if (user.role !== "admin") throw new ConvexError("Admin access required");
+    return { ...user, orgId: user.orgId, asPlatform: false };
+  }
+  if (user.isPlatformAdmin && user.platformViewOrgId) {
+    return {
+      ...user,
+      orgId: user.platformViewOrgId,
+      role: "admin" as const,
+      agentMode: false,
+      asPlatform: true,
+    };
+  }
+  throw new ConvexError("User is not associated with an organization");
+}
+
+/** How an admin appears in audit logs; LayerSync staff are marked as such. */
+export function adminActorLabel(
+  user: Pick<Doc<"users">, "fullName" | "name" | "email"> & { asPlatform?: boolean }
+): string {
+  const name = user.fullName || user.name || user.email || "user";
+  return user.asPlatform ? `LayerSync (${name})` : name;
+}
+
+/**
  * Verify that a record belongs to the same org as the current user.
  * Throws if the record's orgId doesn't match the user's orgId.
  */
