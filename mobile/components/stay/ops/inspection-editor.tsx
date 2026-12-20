@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useRouter, type Href } from "expo-router";
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -141,8 +142,8 @@ export function InspectionEditor({ inspection }: { inspection: Detail }) {
   if (!inspectors.some((s) => s.value === inspector)) inspectors.push({ value: inspector, label: inspection.inspectorName });
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={90}>
-      <Screen contentStyle={{ gap: space.lg, paddingBottom: space.xl }}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior="padding" automaticOffset>
+      <Screen contentStyle={{ gap: space.lg, paddingBottom: space.xl }} keyboardAware={false}>
         <View style={{ gap: 2 }}>
           <Text style={{ fontSize: font.lg, fontWeight: "700", color: colors.text }}>{inspection.typeLabel} inspection</Text>
           <Body muted small>{`${inspection.propertyTitle}, ${inspection.unitLabel}${inspection.tenantName ? `. Tenant: ${inspection.tenantName}` : ""}`}</Body>
