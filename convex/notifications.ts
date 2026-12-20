@@ -71,9 +71,11 @@ export const markAllRead = mutation({
   handler: async (ctx) => {
     const user = await getCurrentUserWithOrg(ctx);
     const now = Date.now();
+    const orgId = agencyScope(user);
     const rows = await ctx.db
       .query("notifications")
       .withIndex("by_user_read", (q) => q.eq("userId", user._id).eq("readAt", undefined))
+      .filter((q) => (orgId ? q.eq(q.field("orgId"), orgId) : true))
       .take(500);
     for (const row of rows) await ctx.db.patch(row._id, { readAt: now });
   },
