@@ -3,13 +3,13 @@
  * the whole suite looks and behaves the same. Kept plain: phone first, large
  * tap targets, no heavy images by default.
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   FlatList,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -25,6 +25,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { KeyboardAvoidingView as KeyboardLift, KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, font, radius, space } from "../lib/theme";
 
@@ -34,31 +35,52 @@ export { Ionicons };
 // ── Layout ─────────────────────────────────────────────────────────────
 
 /**
- * A scrolling page with the app background and side gutters. On iOS it makes
- * room for the keyboard and scrolls the field being typed in above it; Android
- * resizes the window itself. A screen that lifts its own footer with a
- * KeyboardAvoidingView passes automaticallyAdjustKeyboardInsets={false}.
+ * A scrolling page with the app background and side gutters. When the
+ * keyboard opens, the page makes room for it and scrolls the field being
+ * typed in into view, the same on iOS and Android. A screen that lifts its
+ * own footer above the keyboard passes keyboardAware={false}.
  */
 export function Screen({
   children,
   contentStyle,
   onRefresh,
   refreshing = false,
+  keyboardAware = true,
   ...rest
-}: ScrollViewProps & { children: ReactNode; contentStyle?: StyleProp<ViewStyle>; onRefresh?: () => void; refreshing?: boolean }) {
+}: ScrollViewProps & { children: ReactNode; contentStyle?: StyleProp<ViewStyle>; onRefresh?: () => void; refreshing?: boolean; keyboardAware?: boolean }) {
   return (
-    <ScrollView
+    <KeyboardAwareScrollView
+      enabled={keyboardAware}
+      bottomOffset={space.xl}
       style={styles.screen}
       contentContainerStyle={[styles.screenContent, contentStyle]}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
-      automaticallyAdjustKeyboardInsets
       refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} /> : undefined}
       {...rest}
     >
       {children}
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
+}
+
+/**
+ * A grey placeholder shaped like the content that is loading, gently pulsing,
+ * so a screen keeps its layout instead of jumping when the figures arrive.
+ */
+export function Skeleton({ width = "100%", height = 14, radius: r = 6, style }: { width?: ViewStyle["width"]; height?: number; radius?: number; style?: StyleProp<ViewStyle> }) {
+  const [pulse] = useState(() => new Animated.Value(0.55));
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0.55, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+  return <Animated.View accessibilityLabel="Loading" style={[{ width, height, borderRadius: r, backgroundColor: colors.border, opacity: pulse }, style]} />;
 }
 
 /** A scrolling list with the same gutters, empty state and loading state. */
@@ -516,7 +538,7 @@ export function DateField({ label, value, onChange, hint }: { label: string; val
 export function Sheet({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={styles.sheetWrap} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+      <KeyboardLift style={styles.sheetWrap} behavior="padding">
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
         <SafeAreaView edges={["bottom"]} style={styles.sheet}>
           <View style={styles.sheetHead}>
@@ -535,7 +557,7 @@ export function Sheet({ open, onClose, title, children, footer }: { open: boolea
           </ScrollView>
           {footer && <View style={styles.sheetFoot}>{footer}</View>}
         </SafeAreaView>
-      </KeyboardAvoidingView>
+      </KeyboardLift>
     </Modal>
   );
 }

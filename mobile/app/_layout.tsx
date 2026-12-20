@@ -4,6 +4,7 @@ import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { ConvexAuthProvider } from "@convex-dev/auth/react";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import { convex, tokenStorage } from "../lib/convex";
 import { SessionProvider, useSession } from "../lib/session";
 import { colors } from "../lib/theme";
@@ -20,10 +21,13 @@ SplashScreen.preventAutoHideAsync();
 export default function RootLayout() {
   return (
     <ConvexAuthProvider client={convex} storage={tokenStorage}>
-      <SessionProvider>
-        <StatusBar style="dark" />
-        <RootStack />
-      </SessionProvider>
+      {/* One keyboard handler for iOS and Android (edge-to-edge included), so forms behave the same on both. */}
+      <KeyboardProvider>
+        <SessionProvider>
+          <StatusBar style="dark" />
+          <RootStack />
+        </SessionProvider>
+      </KeyboardProvider>
     </ConvexAuthProvider>
   );
 }

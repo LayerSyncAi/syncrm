@@ -7,7 +7,7 @@ import { Pressable, Text, View } from "react-native";
 import { Stack, useRouter, type Href } from "expo-router";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
-import { Badge, Body, Card, Ionicons, ListItem, Section, Screen, Title } from "../components/ui";
+import { Badge, Body, Card, Ionicons, ListItem, Section, Screen, Skeleton, Title } from "../components/ui";
 import { BellButton } from "../components/Header";
 import { ProductIcon } from "../components/ProductIcon";
 import { MODULES, MODULE_ORDER, UPCOMING, type ModuleKey } from "../lib/modules";
@@ -111,7 +111,17 @@ export default function Hub() {
               <Card key={k} onPress={() => router.push(m.href as Href)} style={{ flexBasis: "47%", flexGrow: 1, gap: space.md }}>
                 <IconTile product={m.product} />
                 <Text style={{ fontSize: font.md, fontWeight: "600", color: colors.text }}>{m.name}</Text>
-                {figs.length > 0 ? (
+                {figures[k] === undefined && k !== "media" ? (
+                  // Figures still loading: hold their place so the tiles do not jump.
+                  <View style={{ gap: space.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.sm }}>
+                    {[0, 1].map((i) => (
+                      <View key={i} style={{ gap: 6 }}>
+                        <Skeleton width="55%" height={20} />
+                        <Skeleton width="80%" height={10} />
+                      </View>
+                    ))}
+                  </View>
+                ) : figs.length > 0 ? (
                   <View style={{ gap: space.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.sm }}>
                     {figs.map((f) => (
                       <View key={f.label}>

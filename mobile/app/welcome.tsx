@@ -8,6 +8,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { Image, Pressable, ScrollView, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance } from "react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
 import { ProductIcon, type ProductIconKey } from "../components/ProductIcon";
 import { MODULES, MODULE_ORDER } from "../lib/modules";
 import { markWelcomeSeen } from "../lib/onboarding";
@@ -83,6 +84,7 @@ export default function Welcome() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: INK }}>
+      <StatusBar style="light" />
       {/* Brand on the left, Skip on the right. */}
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.xl, height: 52 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
