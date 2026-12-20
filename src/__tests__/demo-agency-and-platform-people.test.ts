@@ -11,6 +11,7 @@ import { FakeConvex } from "./helpers/fakeConvex";
 import * as users from "../../convex/users";
 import * as userGroups from "../../convex/userGroups";
 import * as demo from "../../convex/demoAgency";
+import * as notifications from "../../convex/notifications";
 import { getCurrentUserWithOrg, PLATFORM_READ_ONLY_MESSAGE } from "../../convex/helpers";
 import { MODULE_KEYS } from "../../convex/lib/modules";
 
@@ -144,6 +145,15 @@ describe("Demo agency for App Review", () => {
     await cx.db.patch(b._id, { status: "withheld", external: { byUserId: seed.adminId } });
     expect(await cx.mutation(demo.seedDev, seed)).toMatch(/2 stands set back to available/);
     expect(stands().every((st) => ["available", "reserved", "sold"].includes(st.status) && !st.external)).toBe(true);
+  });
+
+  it("hides alerts from the agency the login was moved out of", async () => {
+    await cx.db.insert("notifications", { orgId: oldOrg, userId: reviewerId, module: "worth", kind: "worth.overdue", title: "Old agency alert", createdAt: now });
+    const { seed } = await runAll();
+    await cx.db.insert("notifications", { orgId: seed.orgId, userId: reviewerId, module: "hub", kind: "test", title: "Demo alert", createdAt: now + 1 });
+    const mine = await cx.as(reviewerId).query<Array<{ title: string }>>(notifications.listMine, {});
+    expect(mine.map((n) => n.title)).toEqual(["Demo alert"]);
+    expect(await cx.as(reviewerId).query(notifications.unreadCount, {})).toBe(1);
   });
 
   it("refuses platform admins and unknown emails", async () => {
