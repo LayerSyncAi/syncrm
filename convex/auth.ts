@@ -5,6 +5,7 @@ import type { GenericActionCtx, GenericDataModel } from "convex/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { SIGN_IN_ERROR, signInErrorCodeFor } from "./lib/signInErrors";
+import { Scrypt } from "lucia";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -28,6 +29,7 @@ function passwordWithClearErrors() {
   const options = (provider as unknown as { options: { authorize: Authorize } }).options;
   const authorize = options.authorize;
   options.authorize = async (params, ctx) => {
+    if (params.flow === "signIn") return await signInWithPassword(params, ctx);
     let result: Awaited<ReturnType<Authorize>>;
     try {
       result = await authorize(params, ctx);
@@ -43,6 +45,45 @@ function passwordWithClearErrors() {
     return result;
   };
   return provider;
+}
+
+/**
+ * The "signIn" flow, with the password checked here in the sign-in action.
+ *
+ * Convex Auth's own sign-in checks the password inside its `auth:store`
+ * mutation, which may only run for 1 second. The Scrypt check can take longer
+ * than that in the Convex runtime, so correct passwords were cut off with
+ * "Function execution timed out" and the login page said it couldn't reach
+ * the server. Actions have no such limit. The account lookup and the failed
+ * attempt counter stay in quick queries and mutations (convex/authPassword.ts)
+ * and keep Convex Auth's limit of 10 failed attempts an hour per account.
+ *
+ * The rest matches the stock Password provider: the account is found by the
+ * email exactly as given, and the result is the user to start a session for.
+ */
+async function signInWithPassword(
+  params: Record<string, unknown>,
+  ctx: GenericActionCtx<GenericDataModel>
+): Promise<{ userId: Id<"users"> }> {
+  const email = typeof params.email === "string" ? params.email : "";
+  const password = typeof params.password === "string" ? params.password : "";
+  if (!email || !password) throw new ConvexError(SIGN_IN_ERROR.invalidCredentials);
+
+  const found = await ctx.runQuery(internal.authPassword.lookupForSignIn, { email });
+  // Unknown email and wrong password share one code on purpose.
+  if (found === null) throw new ConvexError(SIGN_IN_ERROR.invalidCredentials);
+  if (found.rateLimited) throw new ConvexError(SIGN_IN_ERROR.tooManyAttempts);
+
+  const correct = found.secret !== "" && (await new Scrypt().verify(found.secret, password));
+  if (!correct) {
+    await ctx.runMutation(internal.authPassword.recordFailedSignIn, { accountId: found.accountId });
+    throw new ConvexError(SIGN_IN_ERROR.invalidCredentials);
+  }
+  await ctx.runMutation(internal.authPassword.resetSignInLimit, { accountId: found.accountId });
+
+  const active = await ctx.runQuery(internal.users.isActiveForSignIn, { userId: found.userId });
+  if (!active) throw new ConvexError(SIGN_IN_ERROR.loginSwitchedOff);
+  return { userId: found.userId };
 }
 
 export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({

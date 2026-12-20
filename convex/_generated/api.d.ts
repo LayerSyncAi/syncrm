@@ -11,6 +11,7 @@
 import type * as activities from "../activities.js";
 import type * as activityReminders from "../activityReminders.js";
 import type * as auth from "../auth.js";
+import type * as authPassword from "../authPassword.js";
 import type * as authRepair from "../authRepair.js";
 import type * as branding from "../branding.js";
 import type * as commissionLib from "../commissionLib.js";
@@ -75,6 +76,7 @@ import type * as lib_modules from "../lib/modules.js";
 import type * as lib_notify from "../lib/notify.js";
 import type * as lib_onboardingRules from "../lib/onboardingRules.js";
 import type * as lib_orgDefaults from "../lib/orgDefaults.js";
+import type * as lib_passwordSignIn from "../lib/passwordSignIn.js";
 import type * as lib_plans from "../lib/plans.js";
 import type * as lib_resendWebhook from "../lib/resendWebhook.js";
 import type * as lib_secretBox from "../lib/secretBox.js";
@@ -181,6 +183,7 @@ declare const fullApi: ApiFromModules<{
   activities: typeof activities;
   activityReminders: typeof activityReminders;
   auth: typeof auth;
+  authPassword: typeof authPassword;
   authRepair: typeof authRepair;
   branding: typeof branding;
   commissionLib: typeof commissionLib;
@@ -245,6 +248,7 @@ declare const fullApi: ApiFromModules<{
   "lib/notify": typeof lib_notify;
   "lib/onboardingRules": typeof lib_onboardingRules;
   "lib/orgDefaults": typeof lib_orgDefaults;
+  "lib/passwordSignIn": typeof lib_passwordSignIn;
   "lib/plans": typeof lib_plans;
   "lib/resendWebhook": typeof lib_resendWebhook;
   "lib/secretBox": typeof lib_secretBox;
