@@ -7,6 +7,7 @@ import { internalAction, internalQuery, mutation, query } from "./_generated/ser
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { getCurrentUserWithOrg } from "./helpers";
+import { Id } from "./_generated/dataModel";
 import { sendAlertEmail } from "./email";
 import {
   NOTIFICATION_MODULE_LABELS,
@@ -16,15 +17,26 @@ import {
 
 const UNREAD_CAP = 99;
 
+/**
+ * A staff member sees the alerts of the agency they work in now. Someone
+ * moved from one agency to another keeps their old alerts on record, but
+ * they no longer show. LayerSync staff (no agency of their own) see all.
+ */
+function agencyScope(user: { isPlatformAdmin?: boolean; orgId: Id<"organizations"> }): Id<"organizations"> | null {
+  return user.isPlatformAdmin ? null : user.orgId;
+}
+
 export const listMine = query({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const user = await getCurrentUserWithOrg(ctx);
     const limit = Math.min(Math.max(args.limit ?? 30, 1), 100);
+    const orgId = agencyScope(user);
     return await ctx.db
       .query("notifications")
       .withIndex("by_user_created", (q) => q.eq("userId", user._id))
       .order("desc")
+      .filter((q) => (orgId ? q.eq(q.field("orgId"), orgId) : true))
       .take(limit);
   },
 });
@@ -34,9 +46,11 @@ export const unreadCount = query({
   args: {},
   handler: async (ctx) => {
     const user = await getCurrentUserWithOrg(ctx);
+    const orgId = agencyScope(user);
     const rows = await ctx.db
       .query("notifications")
       .withIndex("by_user_read", (q) => q.eq("userId", user._id).eq("readAt", undefined))
+      .filter((q) => (orgId ? q.eq(q.field("orgId"), orgId) : true))
       .take(UNREAD_CAP + 1);
     return rows.length;
   },
