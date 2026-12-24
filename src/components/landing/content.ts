@@ -15,7 +15,7 @@ export const hero = {
   sub: "Leads, lettings, valuations, trust accounts and developments on one login. SyncEstate puts your whole operation on the phone in your hand, and the desk in your office.",
   primary: "Chat to us on WhatsApp",
   secondary: "See every module",
-  micro: "Works on any phone today · Native iOS & Android apps coming soon",
+  micro: "On the App Store & Google Play · Works in any browser too",
 };
 
 export const vsl = {
@@ -296,8 +296,9 @@ export const how = {
 };
 
 export const app = {
-  headline: ["In your pocket today. ", "In the app stores soon."] as Headline,
-  body: "SyncEstate works in any phone browser right now, and installs to your home screen like an app. Native iOS and Android apps are on the way.",
+  eyebrow: "Now on iPhone and Android",
+  headline: ["In your pocket. ", "In the app stores."] as Headline,
+  body: "Download SyncEstate free on iPhone or Android and sign in with your agency's login. Prefer the browser? It works there too, on any phone or desk.",
 };
 
 export const faq = {
@@ -309,7 +310,7 @@ export const faq = {
     },
     {
       q: "Does it work on my phone?",
-      a: "Yes. SyncEstate runs in any modern phone browser and can be installed to your home screen. Native iOS and Android apps are coming soon.",
+      a: "Yes. Download the SyncEstate app free from the App Store or Google Play and sign in with your agency's login. It also runs in any modern phone browser.",
     },
     {
       q: "Can I bring my existing data?",

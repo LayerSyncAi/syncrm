@@ -3,8 +3,9 @@
  * accent phrase, the logo. Server-safe (no hooks).
  */
 import Link from "next/link";
+import { Apple, Play } from "lucide-react";
 import type { ReactNode } from "react";
-import { whatsAppLink } from "@/config/marketing";
+import { appStoreUrl, googlePlayUrl, whatsAppLink } from "@/config/marketing";
 import type { Headline } from "./content";
 
 export function WhatsAppGlyph({ size = 18 }: { size?: number }) {
@@ -101,6 +102,36 @@ export function GhostLink({
     <a href={href} className={cls}>
       {inner}
     </a>
+  );
+}
+
+const STORES = [
+  { key: "app-store", icon: Apple, lead: "Download on the", store: "App Store", href: appStoreUrl },
+  { key: "google-play", icon: Play, lead: "Get it on", store: "Google Play", href: googlePlayUrl },
+] as const;
+
+/** Links to the app's two store listings, side by side from 420px. */
+export function StoreLinks({ cta, className }: { cta: string; className?: string }) {
+  return (
+    <ul className={`grid w-full grid-cols-1 gap-3 min-[420px]:grid-cols-2 ${className ?? ""}`} aria-label="Get the SyncEstate app">
+      {STORES.map((s) => (
+        <li key={s.key} className="min-w-0">
+          <a
+            href={s.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-cta={`${cta}-${s.key}`}
+            className="flex items-center gap-3 rounded-2xl border border-[var(--l-line-strong)] bg-[var(--l-surface)] px-4 py-3 text-left text-[var(--l-ink)] transition-colors hover:border-[var(--l-accent-ink)]"
+          >
+            <s.icon aria-hidden size={22} strokeWidth={1.6} className="flex-none" />
+            <span className="flex min-w-0 flex-col leading-tight">
+              <span className="whitespace-nowrap text-[11px] text-[var(--l-ink-2)]">{s.lead}</span>{" "}
+              <span className="truncate text-[15px] font-medium">{s.store}</span>
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -10,14 +10,14 @@ import { TheSync } from "./the-sync/the-sync";
 import { HubBento } from "./hub-bento";
 import { ModuleShowcase } from "./module-showcase";
 import { Integrations } from "./integrations";
-import { AppComingSoon, FinalCta, Footer, HowItWorks, WhoItsFor, Zimbabwe } from "./sections";
+import { FinalCta, Footer, GetTheApp, HowItWorks, WhoItsFor, Zimbabwe } from "./sections";
 import { Faq } from "./faq";
 import { noFlashScript, ROOT_ID } from "./theme";
 import { ButtonFX } from "./button-fx";
 import { EnquiryDialog } from "./enquiry-dialog";
 import { SyncSiteTracker } from "./syncsite";
 import { Vsl } from "./vsl";
-import { layerSyncUrl, salesPhoneE164, siteUrl } from "@/config/marketing";
+import { appStoreUrl, googlePlayUrl, layerSyncUrl, salesPhoneE164, siteUrl } from "@/config/marketing";
 import { faq } from "./content";
 
 /** Structured data for search engines: the product, its maker and the FAQ. */
@@ -46,9 +46,10 @@ function structuredData() {
         url: `${siteUrl}/`,
         image: `${siteUrl}/landing/og.jpg`,
         description:
-          "Leads, lettings, repairs, valuations, trust accounts and developments for estate agencies, on one login. Works in any phone browser; native iOS and Android apps are coming soon.",
+          "Leads, lettings, repairs, valuations, trust accounts and developments for estate agencies, on one login. On iPhone, Android and any web browser.",
         applicationCategory: "BusinessApplication",
-        operatingSystem: "Web",
+        operatingSystem: "Web, iOS, Android",
+        downloadUrl: [appStoreUrl, googlePlayUrl],
         areaServed: { "@type": "Country", name: "Zimbabwe" },
         publisher: { "@id": `${layerSyncUrl}/#organization` },
       },
@@ -96,7 +97,7 @@ export function Landing() {
         <WhoItsFor />
         <Zimbabwe />
         <HowItWorks />
-        <AppComingSoon />
+        <GetTheApp />
         <Faq />
         <FinalCta />
       </main>

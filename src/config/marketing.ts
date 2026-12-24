@@ -46,6 +46,14 @@ export const salesPhoneDisplay = salesWhatsApp.startsWith("263") && salesWhatsAp
   ? `+263 ${salesWhatsApp.slice(3, 5)} ${salesWhatsApp.slice(5, 8)} ${salesWhatsApp.slice(8)}`
   : `+${salesWhatsApp}`;
 
+/**
+ * The SyncEstate app's public store listings (bundle ID and package name
+ * ai.layersync.syncestate, see mobile/app.json). The App Store link leaves
+ * out the country, so Apple sends each visitor to their own storefront.
+ */
+export const appStoreUrl = "https://apps.apple.com/app/syncestate/id6847585666";
+export const googlePlayUrl = "https://play.google.com/store/apps/details?id=ai.layersync.syncestate";
+
 /** LayerSync's own website. */
 export const layerSyncUrl = "https://www.layersyncai.com";
 
