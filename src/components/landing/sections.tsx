@@ -110,7 +110,7 @@ export function HowItWorks() {
 
 export function GetTheApp() {
   return (
-    <section id="app" aria-labelledby="app-title" className="py-12 sm:py-16">
+    <section id="app" aria-labelledby="app-title" className="scroll-mt-10 py-12 sm:py-16">
       <Container>
         <div className="l-card grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
           <Reveal className="flex flex-col justify-center gap-6 p-6 min-[380px]:p-8 sm:p-14">
