@@ -25,7 +25,6 @@ Status: **v1.1, signed off 2026-11-03.** v1.1 changes: SyncStay reframed around 
   - "AI-powered matching". Matching is rule-based.
   - Conversion funnels or pipeline velocity.
   - The WhatsApp Business API. The extension is for WhatsApp Web.
-  - Live App Store or Play Store apps. They are coming soon.
 - **Voice:** direct, confident, a little provocative, never smug. Write short sentences and lead with
   the benefit. Use second person ("your agency"). Use Zimbabwean specifics where they add proof:
   USD and ZiG, PropertyBook, +263, stands. Use British spelling (organisation, colour).
@@ -173,8 +172,8 @@ Centred column, `min-height: 100svh`, with a radial `--haze` behind the photo.
      - module tiles below.
    - The screen auto-scrolls slowly: 18s down, a pause, then back up.
    - The photo fades and scales from 1.04 to 1 over 1.4s after the headline.
-6. **Microcopy under the stage** (`--ink-3`, mono 12px): "Works on any phone today · Native iOS &
-   Android apps coming soon".
+6. **Microcopy under the stage** (`--ink-3`, mono 12px): "On the App Store & Google Play · Works in
+   any browser too". It links to the app section (`#app`).
 
 ### 5.1a The tour: the VSL (`#tour`)
 
@@ -309,15 +308,19 @@ This is the centrepiece.
      Finance.
   4. **Go live.** On every desk and every phone in your agency.
 
-### 5.9 App coming soon (`#app`)
+### 5.9 Get the app (`#app`)
+
+Updated 2026-12-24: the apps are live, so the badges are now links.
 
 - A split band.
 - **Left:**
-  - **H2:** "In your pocket today. **In the app stores soon.**"
-  - **Body:** "SyncEstate works in any phone browser right now, and installs to your home screen
-    like an app. Native iOS and Android apps are on the way."
-  - **Two store badges**, App Store and Google Play. Use our own neutral badge design, not the
-    official artwork: 50% opacity, a "COMING SOON" mono tag, non-interactive, `aria-disabled`.
+  - **Eyebrow:** "NOW ON IPHONE AND ANDROID"
+  - **H2:** "In your pocket. **In the app stores.**"
+  - **Body:** "Download SyncEstate free on iPhone or Android and sign in with your agency's login.
+    Prefer the browser? It works there too, on any phone or desk."
+  - **Two store links**, App Store and Google Play, in our own neutral badge design, not the
+    official artwork. The addresses are `appStoreUrl` and `googlePlayUrl` in
+    `src/config/marketing.ts`; the footer links to both as well.
 - **Right:** the hero hands crop showing the mobile sign-in screen.
 
 ### 5.10 FAQ (`#faq`)
@@ -328,8 +331,8 @@ This is the centrepiece.
 
 1. **Do I have to buy every module?** No. Each module is switched on separately and works on its
    own. Most agencies start with SynCRM and add more as they grow.
-2. **Does it work on my phone?** Yes. SyncEstate runs in any modern phone browser and can be
-   installed to your home screen. Native iOS and Android apps are coming soon.
+2. **Does it work on my phone?** Yes. Download the SyncEstate app free from the App Store or Google
+   Play and sign in with your agency's login. It also runs in any modern phone browser.
 3. **Can I bring my existing data?** Yes. Import leads from CSV, your rental portfolio from Excel,
    and opening balances into SyncFinance.
 4. **Does it handle USD and ZiG?** Yes. Every amount carries its currency, and SyncFinance never
@@ -356,7 +359,7 @@ This is the centrepiece.
      end-to-end digital transformation specialists."
   2. **Modules:** anchors to each chapter.
   3. **Company:** LayerSync (www.layersyncai.com), WhatsApp.
-  4. **Account:** Log in, Privacy (`/privacy`), Terms (`/terms`).
+  4. **Account:** Log in, App Store, Google Play, Privacy (`/privacy`), Terms (`/terms`).
 - **Bottom row:** "© 2026 LayerSync. All rights reserved." on the left and the theme toggle on the
   right.
 
@@ -616,4 +619,5 @@ scripts/landing/screen-quad.py      green-screen corner and mask extraction
 | Inspections: move-in/routine/move-out, room conditions and photos, meter readings, lock plus addenda, tenant acknowledgement, emailed to landlord, due-date scheduling, raise maintenance from an inspection | `convex/schemas/stay.ts` (`stayInspections`), `convex/stay/inspections.ts` |
 | Commission records created on a won deal, pending to approved to paid, split rules | `convex/commissions.ts`, `convex/commissionLib.ts` |
 | Modules switched on per agency, sold separately | `convex/lib/modules.ts`, `docs/261029_sync-dev.md` |
+| iOS and Android apps, live in both stores | `mobile/`, `appStoreUrl` and `googlePlayUrl` in `src/config/marketing.ts` |
 | Push notifications and PWA install | `public/sw.js`, `public/manifest.json`, `convex/push.ts` |

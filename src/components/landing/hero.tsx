@@ -42,7 +42,11 @@ export function Hero() {
 
       <div className="relative mx-auto mt-14 w-full max-w-[1320px] px-0 sm:mt-16 sm:px-8">
         <HeroPhoto />
-        <p className="l-mono mt-5 px-4 text-center text-xs text-[var(--l-ink-3)]">{hero.micro}</p>
+        <p className="l-mono mt-5 px-4 text-center text-xs text-[var(--l-ink-3)]">
+          <a href="#app" className="underline-offset-4 transition-colors hover:text-[var(--l-ink)] hover:underline">
+            {hero.micro}
+          </a>
+        </p>
       </div>
     </section>
   );

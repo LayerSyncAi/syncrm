@@ -1,13 +1,13 @@
 /**
  * The quieter sections: Who it's for, Built in Zimbabwe, How it works,
- * App coming soon, the final CTA and the footer. Spec §5.6–§5.12.
+ * Get the app, the final CTA and the footer. Spec §5.6–§5.12.
  */
 import Image from "next/image";
 import Link from "next/link";
-import { Apple, Banknote, FileText, Inbox, LandPlot, MessageCircle, Phone, Play } from "lucide-react";
-import { layerSyncUrl, salesPhoneDisplay, salesPhoneE164, whatsAppLink } from "@/config/marketing";
+import { Banknote, FileText, Inbox, LandPlot, MessageCircle, Phone } from "lucide-react";
+import { appStoreUrl, googlePlayUrl, layerSyncUrl, salesPhoneDisplay, salesPhoneE164, whatsAppLink } from "@/config/marketing";
 import { app, finalCta, footer, how, showcase, who, zimbabwe } from "./content";
-import { Accent, Container, Eyebrow, Logo, WhatsAppButton } from "./bits";
+import { Accent, Container, Eyebrow, Logo, StoreLinks, WhatsAppButton } from "./bits";
 import { Magnetic, Reveal } from "./motion";
 import { ThemeToggle } from "./theme";
 import { AppPhone, HowLine } from "./sections-client";
@@ -108,39 +108,18 @@ export function HowItWorks() {
   );
 }
 
-export function AppComingSoon() {
+export function GetTheApp() {
   return (
     <section id="app" aria-labelledby="app-title" className="py-12 sm:py-16">
       <Container>
         <div className="l-card grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
           <Reveal className="flex flex-col justify-center gap-6 p-6 min-[380px]:p-8 sm:p-14">
+            <Eyebrow dot>{app.eyebrow}</Eyebrow>
             <h2 id="app-title" className="l-h2">
               <Accent h={app.headline} />
             </h2>
             <p className="l-body-lg max-w-[46ch]">{app.body}</p>
-            <div className="flex flex-col gap-3">
-              <p className="l-eyebrow flex items-center gap-2 whitespace-nowrap">
-                <span className="inline-block h-1.5 w-1.5 flex-none animate-pulse rounded-full bg-[var(--l-accent)] shadow-[0_0_10px_var(--l-accent)]" />
-                Native apps · Coming soon
-              </p>
-              <ul className="grid max-w-[440px] grid-cols-1 gap-3 min-[420px]:grid-cols-2" aria-label="Native apps, coming soon">
-                {[
-                  { icon: Apple, store: "App Store" },
-                  { icon: Play, store: "Google Play" },
-                ].map((b) => (
-                  <li
-                    key={b.store}
-                    className="flex min-w-0 items-center gap-3 rounded-2xl border border-dashed border-[var(--l-line-strong)] px-4 py-3 text-[var(--l-ink-2)]"
-                  >
-                    <b.icon size={22} strokeWidth={1.6} className="flex-none" />
-                    <span className="flex min-w-0 flex-col leading-tight">
-                      <span className="whitespace-nowrap text-[11px] text-[var(--l-ink-3)]">Coming soon to</span>
-                      <span className="truncate text-[15px] font-medium text-[var(--l-ink)]">{b.store}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <StoreLinks cta="app" className="max-w-[440px]" />
           </Reveal>
           <div className="l-stage relative flex items-end justify-center">
             <AppPhone />
@@ -202,6 +181,8 @@ export function Footer() {
             title="Account"
             links={[
               { label: "Log in", href: "/login" },
+              { label: "App Store", href: appStoreUrl, external: true },
+              { label: "Google Play", href: googlePlayUrl, external: true },
               { label: "Privacy", href: "/privacy" },
               { label: "Terms", href: "/terms" },
             ]}
